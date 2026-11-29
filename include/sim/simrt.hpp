@@ -1,0 +1,671 @@
+#pragma once
+#include <core/jobs.hpp>
+#include <dbg/metrics.hpp>
+#include <tracy/Tracy.hpp>
+#include <rpmalloc.h>
+#include <SDL3/SDL.h>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <new>
+#include <type_traits>
+#include <utility>
+
+static_assert(RVIEW_METRICS, "simrt schedules ticks on mnow(), which returns 0 when RVIEW_METRICS is 0");
+
+struct simcfg {
+	const char* record = nullptr; // --record <path>
+	const char* replay = nullptr; // --replay <path>
+	bool fast = false;			  // --fast
+	uint64_t ticks = 0;			  // --ticks <n>
+	uint32_t journalcap = 1u << 20;
+};
+
+inline simcfg simargs(int argc, char** argv) noexcept {
+	simcfg c{};
+
+	if (!argv)
+		return c;
+
+	for (int i = 1; i < argc; ++i) {
+		const char* a = argv[i];
+		const char* v = i + 1 < argc ? argv[i + 1] : nullptr;
+
+		if (!a)
+			continue;
+
+		if (std::strcmp(a, "--record") == 0 && v) {
+			c.record = v;
+			++i;
+		} else if (std::strcmp(a, "--replay") == 0 && v) {
+			c.replay = v;
+			++i;
+		} else if (std::strcmp(a, "--fast") == 0) {
+			c.fast = true;
+		} else if (std::strcmp(a, "--ticks") == 0 && v && *v >= '0' && *v <= '9') {
+			char* end = nullptr;
+			const unsigned long long n = std::strtoull(v, &end, 10);
+
+			if (*end == '\0') {
+				c.ticks = n;
+				++i;
+			}
+		}
+	}
+
+	return c;
+}
+
+template <typename G> struct simsnap {
+	uint64_t tick;
+	typename G::snap s;
+};
+
+template <typename G> struct simrt {
+	using cmd = typename G::cmd;
+	using snap = typename G::snap;
+
+	static_assert(std::is_same_v<std::remove_cv_t<decltype(G::hz)>, uint32_t>, "G::hz: static constexpr uint32_t, ticks per second");
+	static_assert(G::hz > 0, "G::hz: at least one tick per second");
+	static_assert(std::is_trivially_copyable_v<cmd>, "G::cmd is journaled as raw bytes: trivially copyable");
+	static_assert(sizeof(cmd) <= 64, "G::cmd: 64 bytes at most");
+	static_assert(std::is_default_constructible_v<cmd>, "G::cmd: default-constructible, the feed's cells and the batch hold one");
+	static_assert(std::is_default_constructible_v<snap>, "G::snap: default-constructible");
+	static_assert(std::is_same_v<decltype(std::declval<G&>().tick(std::declval<const cmd*>(), uint32_t{}, uint64_t{})), void>,
+				  "G::tick(const cmd*, uint32_t, uint64_t) returns void");
+	static_assert(noexcept(std::declval<G&>().tick(std::declval<const cmd*>(), uint32_t{}, uint64_t{})), "G::tick: noexcept");
+	static_assert(std::is_same_v<decltype(std::declval<const G&>().publish(std::declval<snap&>())), void>, "G::publish(snap&) const returns void");
+	static_assert(noexcept(std::declval<const G&>().publish(std::declval<snap&>())), "G::publish: noexcept");
+	static_assert(std::is_same_v<decltype(std::declval<const G&>().hash()), uint64_t>, "G::hash() const returns uint64_t");
+	static_assert(noexcept(std::declval<const G&>().hash()), "G::hash: noexcept");
+
+	inline static constexpr uint32_t FEEDCAP = 4096;
+	inline static constexpr uint32_t BATCH = 1024;
+	inline static constexpr uint64_t NCHK = 65536;
+	inline static constexpr uint64_t CHKEVERY = 64;
+	inline static constexpr uint64_t BEHIND = 4;
+	inline static constexpr uint64_t SLACKNS = 100000;
+	inline static constexpr uint32_t FRESH = 4;
+	inline static constexpr uint32_t SLOT = 3;
+
+	inline static constexpr uint32_t JVERSION = 1;
+	inline static constexpr uint64_t JHEAD = 40;
+	inline static constexpr uint64_t JCMD = 8 + sizeof(cmd);
+	inline static constexpr uint64_t JCHK = 16;
+
+	struct jrec {
+		uint64_t tick;
+		cmd c;
+	};
+
+	struct jchk {
+		uint64_t tick;
+		uint64_t hash;
+	};
+
+	static_assert(sizeof(jchk) == JCHK, "a checkpoint is a tick and a hash");
+
+	bool start(G& sim, const simcfg& c) noexcept {
+		if (used) [[unlikely]] {
+			SDL_Log("simrt: start() refused: one run per simrt");
+			return false;
+		}
+
+		fin.store(true, std::memory_order_relaxed);
+
+		g = &sim;
+		cfg = c;
+		f = SDL_GetPerformanceFrequency();
+		upto = cfg.ticks ? cfg.ticks : UINT64_MAX;
+		rep = false;
+		rec = false;
+
+		if (f == 0) [[unlikely]] {
+			SDL_Log("simrt: no performance counter");
+			return false;
+		}
+
+		if (cfg.replay) {
+			if (!jload(cfg.replay))
+				return false;
+
+			rep = true;
+			upto = std::min(upto, rticks);
+		}
+
+		if (cfg.record) {
+			jcap = cfg.journalcap;
+			jc.reset(new (std::nothrow) jrec[jcap]());
+			jk.reset(new (std::nothrow) jchk[NCHK]());
+
+			if (!jc || !jk) {
+				SDL_Log("simrt: no memory for a journal of %u commands", cfg.journalcap);
+				return false;
+			}
+
+			njc = 0;
+			njk = 0;
+			jticks = 0;
+			rec = true;
+		}
+
+		snaps.reset(new (std::nothrow) simsnap<G>[3]());
+
+		if (!snaps) {
+			SDL_Log("simrt: no memory for snapshots");
+			return false;
+		}
+
+		for (uint32_t i = 0; i < 3; ++i)
+			snaps[i].tick = UINT64_MAX;
+
+		back = 0;
+		front = 2;
+		shared.store(1, std::memory_order_relaxed);
+		batch.fill(cmd{});
+		next = 0;
+		dropped.store(0, std::memory_order_relaxed);
+		mism.store(UINT64_MAX, std::memory_order_relaxed);
+
+		used = true;
+		t0 = mnow();
+		fin.store(false, std::memory_order_relaxed);
+
+		inflight.store(true, std::memory_order_relaxed);
+		kick();
+
+		if (!cfg.fast) {
+			timer = SDL_AddTimerNS((1000000000ull + G::hz - 1) / G::hz + SLACKNS, &ontimer, this);
+
+			if (!timer) [[unlikely]] {
+				SDL_Log("simrt: SDL_AddTimerNS failed: %s", SDL_GetError());
+				halt();
+				return false;
+			}
+		}
+
+		live = true;
+		return true;
+	}
+
+	void stop() noexcept {
+		if (!live)
+			return;
+
+		live = false;
+		halt();
+
+		if (rec && jticks > 0 && (njk == 0 || jk[njk - 1].tick != jticks - 1))
+			jk[njk++] = jchk{jticks - 1, g->hash()};
+
+		if (cfg.record)
+			jsave(cfg.record);
+
+		if (const uint64_t n = nfull.load(std::memory_order_relaxed); n > 0)
+			SDL_Log("simrt: the full feed refused %llu commands", static_cast<unsigned long long>(n));
+	}
+
+	bool push(const cmd& c) noexcept {
+		if (feed.push(c)) [[likely]]
+			return true;
+
+		if (nfull.fetch_add(1, std::memory_order_relaxed) == 0) [[unlikely]]
+			SDL_Log("simrt: feed full at %u commands: pushes fail until a tick drains it", FEEDCAP);
+
+		return false;
+	}
+
+	const simsnap<G>& acquire() noexcept {
+		if (shared.load(std::memory_order_relaxed) & FRESH) {
+			front = shared.exchange(front, std::memory_order_acq_rel) & SLOT;
+		}
+
+		return snaps[front];
+	}
+
+	double alpha(uint64_t tick) const noexcept {
+		if (cfg.fast || rep || tick == UINT64_MAX)
+			return 1.0;
+
+		const uint64_t d = dropped.load(std::memory_order_relaxed);
+		const uint64_t a = (mnow() - t0) * G::hz;
+		const uint64_t b = (tick + d) * f;
+		const double x = static_cast<double>(static_cast<int64_t>(a - b)) / static_cast<double>(f);
+		return x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x);
+	}
+
+	bool done() const noexcept {
+		return fin.load(std::memory_order_relaxed);
+	}
+
+	uint64_t mismatch() const noexcept {
+		return mism.load(std::memory_order_relaxed);
+	}
+
+
+
+	uint64_t owed(uint64_t now, uint64_t d) const noexcept {
+		const uint64_t k = (now - t0) * G::hz / f + 1;
+		return k > d ? k - d : 0;
+	}
+
+
+	uint64_t dueat(uint64_t t, uint64_t d) const noexcept {
+		return t0 + ((t + d) * f + G::hz - 1) / G::hz;
+	}
+
+
+	uint64_t waitns(uint64_t now) const noexcept {
+		const uint64_t k = (now - t0) * G::hz / f + 1;
+		const uint64_t c = t0 + (k * f + G::hz - 1) / G::hz - now;
+		return (c * 1000000000ull + f - 1) / f;
+	}
+
+
+	void kick() noexcept {
+		gjobs.enqueue([this]() noexcept { loop(); }, jprio::high);
+	}
+
+	static Uint64 SDLCALL ontimer(void* self, SDL_TimerID, Uint64) noexcept {
+		return static_cast<simrt*>(self)->tock();
+	}
+
+
+	uint64_t tock() noexcept {
+		const uint64_t now = mnow();
+
+		if (!tinit) [[unlikely]] {
+			tinit = true;
+			gm.wkind(4);
+			rpmalloc_thread_initialize();
+		}
+
+		ZoneScopedN("simclock");
+
+
+
+		if (!fin.load(std::memory_order_relaxed) && !inflight.exchange(true, std::memory_order_acq_rel))
+			kick();
+
+
+		return waitns(now) + SLACKNS;
+	}
+
+
+	void loop() noexcept {
+		ZoneScopedN("simjob");
+
+		for (;;) {
+			for (;;) {
+				if (next >= upto || fin.load(std::memory_order_relaxed)) [[unlikely]] {
+					finish();
+					return;
+				}
+
+				uint64_t due = 0;
+
+				if (!cfg.fast) {
+					uint64_t d = dropped.load(std::memory_order_relaxed);
+					uint64_t o = owed(mnow(), d);
+
+					if (o > next + BEHIND) [[unlikely]] {
+
+						const uint64_t give = o - next - 1;
+						gm.sdrop(give);
+						d += give;
+						dropped.store(d, std::memory_order_relaxed);
+						o = next + 1;
+					}
+
+					if (next >= o)
+						break;
+
+					due = dueat(next, d);
+				}
+
+				step(next, due);
+				++next;
+			}
+
+
+			const uint64_t n = next;
+			inflight.store(false, std::memory_order_release);
+
+			if (n >= owed(mnow(), dropped.load(std::memory_order_relaxed)))
+				return;
+
+
+			if (inflight.exchange(true, std::memory_order_acq_rel))
+				return;
+		}
+	}
+
+
+	void finish() noexcept {
+		fin.store(true, std::memory_order_relaxed);
+		inflight.store(false, std::memory_order_release);
+	}
+
+
+	void halt() noexcept {
+		fin.store(true, std::memory_order_relaxed);
+
+
+		while (inflight.exchange(true, std::memory_order_acq_rel)) {
+			if (!gjobs.hexec(false))
+				rview::core::cpu_relax();
+		}
+
+		if (timer) {
+
+			SDL_RemoveTimer(timer);
+			timer = 0;
+		}
+	}
+
+
+	void step(uint64_t t, uint64_t due) noexcept {
+		uint64_t ts = 0;
+		uint64_t te = 0;
+
+		{
+			ZoneScopedN("simtick");
+			ts = mnow();
+			const uint32_t n = intake(t);
+			g->tick(batch.data(), n, t);
+			check(t);
+			share(t);
+			te = mnow();
+		}
+
+		FrameMarkNamed("sim");
+		gm.stick(te - ts, (cfg.fast || ts < due) ? 0 : ts - due);
+	}
+
+
+	uint32_t intake(uint64_t t) noexcept {
+		ZoneScopedN("simfeed");
+		uint32_t n = 0;
+
+		if (rep) {
+			while (n < BATCH && rpos < nrc && rc[rpos].tick == t)
+				batch[n++] = rc[rpos++].c;
+		} else {
+			while (n < BATCH && feed.pop(batch[n]))
+				++n;
+		}
+
+		if (rec)
+			record(t, n);
+
+		return n;
+	}
+
+	void record(uint64_t t, uint32_t n) noexcept {
+		if (jcap - njc < n) [[unlikely]] {
+
+			SDL_Log("simrt: journal full at %llu commands: it covers the first %llu ticks",
+					static_cast<unsigned long long>(njc),
+					static_cast<unsigned long long>(t));
+			rec = false;
+
+			if (t > 0 && (njk == 0 || jk[njk - 1].tick != t - 1))
+				jk[njk++] = jchk{t - 1, g->hash()};
+
+			return;
+		}
+
+		for (uint32_t i = 0; i < n; ++i)
+			jc[njc + i] = jrec{t, batch[i]};
+
+		njc += n;
+		jticks = t + 1;
+	}
+
+
+	void check(uint64_t t) noexcept {
+		const bool put = rec && t % CHKEVERY == CHKEVERY - 1;
+		const bool cmp = rep && rkpos < nrk && rk[rkpos].tick == t;
+
+		if (!put && !cmp)
+			return;
+
+		ZoneScopedN("simhash");
+		const uint64_t h = g->hash();
+
+		if (put) {
+			jk[njk++] = jchk{t, h};
+
+			if (njk == NCHK) [[unlikely]] {
+
+				SDL_Log("simrt: journal full at %llu checkpoints: it covers the first %llu ticks",
+						static_cast<unsigned long long>(NCHK),
+						static_cast<unsigned long long>(t + 1));
+				rec = false;
+			}
+		}
+
+		if (cmp) {
+			if (h != rk[rkpos].hash && mism.load(std::memory_order_relaxed) == UINT64_MAX) [[unlikely]] {
+				mism.store(t, std::memory_order_relaxed);
+				SDL_Log("simrt: replay diverged: the hash after tick %llu differs from the journal's", static_cast<unsigned long long>(t));
+			}
+
+			++rkpos;
+		}
+	}
+
+
+	void share(uint64_t t) noexcept {
+		ZoneScopedN("simpublish");
+		simsnap<G>& b = snaps[back];
+		b.tick = t;
+		g->publish(b.s);
+
+		back = shared.exchange(back | FRESH, std::memory_order_acq_rel) & SLOT;
+	}
+
+
+	bool jload(const char* path) noexcept {
+		size_t size = 0;
+		void* data = SDL_LoadFile(path, &size);
+
+		if (!data) {
+			SDL_Log("simrt: cannot read journal %s: %s", path, SDL_GetError());
+			return false;
+		}
+
+		const bool ok = jparse(static_cast<const uint8_t*>(data), size, path);
+		SDL_free(data);
+		return ok;
+	}
+
+
+	bool jparse(const uint8_t* p, uint64_t size, const char* path) noexcept {
+		if (size < JHEAD || std::memcmp(p, "RVJ1", 4) != 0 || get32(p + 4) != JVERSION) {
+			SDL_Log("simrt: %s is not a version %u journal", path, JVERSION);
+			return false;
+		}
+
+		const uint32_t hz = get32(p + 8);
+		const uint32_t csize = get32(p + 12);
+
+		if (hz != G::hz || csize != sizeof(cmd)) {
+			SDL_Log("simrt: %s holds %u Hz ticks and %u-byte commands; this build runs %u Hz and %u-byte commands",
+					path,
+					hz,
+					csize,
+					G::hz,
+					static_cast<uint32_t>(sizeof(cmd)));
+			return false;
+		}
+
+		const uint64_t ticks = get64(p + 16);
+		const uint64_t ncmd = get64(p + 24);
+		const uint64_t nchk = get64(p + 32);
+		const uint64_t body = size - JHEAD;
+
+
+		if (ncmd > body / JCMD || nchk > NCHK || ncmd * JCMD + nchk * JCHK != body) {
+			SDL_Log("simrt: %s: its counts do not match its size", path);
+			return false;
+		}
+
+		rc.reset(new (std::nothrow) jrec[ncmd]());
+		rk.reset(new (std::nothrow) jchk[nchk]());
+
+		if (!rc || !rk) {
+			SDL_Log("simrt: no memory to replay %s", path);
+			return false;
+		}
+
+		const uint8_t* q = p + JHEAD;
+		uint32_t same = 0;
+
+
+		for (uint64_t i = 0; i < ncmd; ++i, q += JCMD) {
+			const uint64_t t = get64(q);
+			same = (i > 0 && t == rc[i - 1].tick) ? same + 1 : 1;
+
+			if (t >= ticks || (i > 0 && t < rc[i - 1].tick) || same > BATCH) {
+				SDL_Log("simrt: %s: command %llu breaks tick order", path, static_cast<unsigned long long>(i));
+				return false;
+			}
+
+			rc[i].tick = t;
+			std::memcpy(&rc[i].c, q + 8, sizeof(cmd));
+		}
+
+		for (uint64_t i = 0; i < nchk; ++i, q += JCHK) {
+			const uint64_t t = get64(q);
+
+			if (t >= ticks || (i > 0 && t <= rk[i - 1].tick)) {
+				SDL_Log("simrt: %s: checkpoint %llu breaks tick order", path, static_cast<unsigned long long>(i));
+				return false;
+			}
+
+			rk[i] = jchk{t, get64(q + 8)};
+		}
+
+		nrc = ncmd;
+		nrk = nchk;
+		rticks = ticks;
+		rpos = 0;
+		rkpos = 0;
+		return true;
+	}
+
+
+	void jsave(const char* path) noexcept {
+		const uint64_t bytes = JHEAD + njc * JCMD + njk * JCHK;
+		const size_t n = static_cast<size_t>(bytes);
+		std::unique_ptr<uint8_t[]> buf(n == bytes ? new (std::nothrow) uint8_t[n] : nullptr);
+
+		if (!buf) {
+			SDL_Log("simrt: no memory to write journal %s", path);
+			return;
+		}
+
+		uint8_t* q = buf.get();
+		std::memcpy(q, "RVJ1", 4);
+		put32(q + 4, JVERSION);
+		put32(q + 8, G::hz);
+		put32(q + 12, static_cast<uint32_t>(sizeof(cmd)));
+		put64(q + 16, jticks);
+		put64(q + 24, njc);
+		put64(q + 32, njk);
+		q += JHEAD;
+
+		for (uint64_t i = 0; i < njc; ++i, q += JCMD) {
+			put64(q, jc[i].tick);
+			std::memcpy(q + 8, &jc[i].c, sizeof(cmd));
+		}
+
+		for (uint64_t i = 0; i < njk; ++i, q += JCHK) {
+			put64(q, jk[i].tick);
+			put64(q + 8, jk[i].hash);
+		}
+
+		if (!SDL_SaveFile(path, buf.get(), n))
+			SDL_Log("simrt: cannot write journal %s: %s", path, SDL_GetError());
+	}
+
+	static void put32(uint8_t* p, uint32_t v) noexcept {
+		for (uint32_t i = 0; i < 4; ++i)
+			p[i] = static_cast<uint8_t>(v >> (8 * i));
+	}
+
+	static void put64(uint8_t* p, uint64_t v) noexcept {
+		for (uint32_t i = 0; i < 8; ++i)
+			p[i] = static_cast<uint8_t>(v >> (8 * i));
+	}
+
+	static uint32_t get32(const uint8_t* p) noexcept {
+		uint32_t v = 0;
+
+		for (uint32_t i = 0; i < 4; ++i)
+			v |= static_cast<uint32_t>(p[i]) << (8 * i);
+
+		return v;
+	}
+
+	static uint64_t get64(const uint8_t* p) noexcept {
+		uint64_t v = 0;
+
+		for (uint32_t i = 0; i < 8; ++i)
+			v |= static_cast<uint64_t>(p[i]) << (8 * i);
+
+		return v;
+	}
+
+
+	G* g = nullptr;
+	simcfg cfg{};
+	uint64_t f = 0;
+	uint64_t t0 = 0;
+	uint64_t upto = 0;
+	bool rep = false;
+	std::unique_ptr<simsnap<G>[]> snaps;
+	std::unique_ptr<jrec[]> jc;
+	std::unique_ptr<jchk[]> jk;
+	uint64_t jcap = 0;
+	std::unique_ptr<jrec[]> rc;
+	std::unique_ptr<jchk[]> rk;
+	uint64_t nrc = 0;
+	uint64_t nrk = 0;
+	uint64_t rticks = 0;
+
+
+	alignas(std::hardware_destructive_interference_size) SDL_TimerID timer = 0;
+	uint32_t front = 2;
+	bool live = false;
+	bool used = false;
+
+
+	alignas(std::hardware_destructive_interference_size) uint64_t next = 0;
+	uint64_t njc = 0;
+	uint64_t njk = 0;
+	uint64_t jticks = 0;
+	uint64_t rpos = 0;
+	uint64_t rkpos = 0;
+	uint32_t back = 0;
+	bool rec = false;
+	std::array<cmd, BATCH> batch{};
+
+	lfmpmc<cmd, FEEDCAP> feed;
+
+	inline static thread_local bool tinit = false;
+
+
+	alignas(std::hardware_destructive_interference_size) std::atomic<bool> inflight{false};
+	alignas(std::hardware_destructive_interference_size) std::atomic<uint64_t> dropped{0};
+	alignas(std::hardware_destructive_interference_size) std::atomic<uint32_t> shared{1};
+	alignas(std::hardware_destructive_interference_size) std::atomic<bool> fin{false};
+	alignas(std::hardware_destructive_interference_size) std::atomic<uint64_t> mism{UINT64_MAX};
+	alignas(std::hardware_destructive_interference_size) std::atomic<uint64_t> nfull{0};
+};

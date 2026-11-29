@@ -23,6 +23,7 @@ template <size_t Size = 90> struct PerfGraph {
 namespace ui {
 	inline PerfGraph<> fps_graph, frametime_graph, vbo_graph, matgen_graph, ik_graph, ubo_graph, uigen_graph, uidraw_graph;
 	bool init(rvkbucket& mvkobjs);
+	void beginframe(); // wip
 	void createdbgframe(rvkbucket& mvkobjs);
 	bool createloadingscreen(rvkbucket& mvkobjs);
 	bool createpausebuttons(rvkbucket& mvkobjs);

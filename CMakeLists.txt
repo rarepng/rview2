@@ -128,6 +128,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         "src/*.cpp"
         "include/*.hpp"
         "mods/*.cxxm"
+        "client/*.cpp"
     )
     add_custom_target(format
         COMMAND ${CLANG_FORMAT_EXECUTABLE} -i -style=file ${ALL_SOURCE_FILES}
@@ -417,6 +418,9 @@ endif()
 
 file(GLOB_RECURSE PROJECT_HEADERS "include/*.hpp")
 file(GLOB_RECURSE PROJECT_SOURCES "src/*.cpp")
+set(ENGINE_MAIN "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+list(REMOVE_ITEM PROJECT_SOURCES "${ENGINE_MAIN}")
+file(GLOB_RECURSE VIEWER_SOURCES "client/viewer/*.cpp")
 if(ANDROID)
     list(REMOVE_ITEM PROJECT_HEADERS
         "${CMAKE_CURRENT_SOURCE_DIR}/include/net/netbuffer.hpp"
@@ -442,7 +446,7 @@ set(OTHER_SOURCES
 )
 
 if(ANDROID)
-set_source_files_properties(${PROJECT_SOURCES} PROPERTIES LANGUAGE CXX)
+set_source_files_properties(${PROJECT_SOURCES} ${ENGINE_MAIN} ${VIEWER_SOURCES} PROPERTIES LANGUAGE CXX)
 endif()
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -466,16 +470,57 @@ configure_file(
 )
 
 
+add_library(rview2_engine OBJECT ${OTHER_SOURCES} ${PROJECT_SOURCES} ${PROJECT_HEADERS})
+
+add_library(rview2_main OBJECT "${ENGINE_MAIN}")
+target_link_libraries(rview2_main PRIVATE rview2_engine)
+
 if(ANDROID)
-add_library(rview2 SHARED ${OTHER_SOURCES} ${PROJECT_SOURCES} ${PROJECT_HEADERS})
+    add_library(rview2 SHARED ${VIEWER_SOURCES})
 else()
-add_executable(rview2 ${OTHER_SOURCES} ${PROJECT_SOURCES} ${PROJECT_HEADERS})
-target_compile_definitions(rview2 PRIVATE SDL_MAIN_HANDLED)
+    add_executable(rview2 ${VIEWER_SOURCES})
+    target_compile_definitions(rview2 PRIVATE SDL_MAIN_HANDLED)
+endif()
+target_link_libraries(rview2 PRIVATE rview2_engine rview2_main)
+
+if(NOT ANDROID)
+    file(GLOB_RECURSE SIMTEST_SOURCES "client/simtest/*.cpp")
+    add_executable(simtest ${SIMTEST_SOURCES})
+    target_compile_definitions(simtest PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(simtest PRIVATE rview2_engine)
+endif()
+
+
+if(NOT ANDROID)
+    add_library(arpgsim OBJECT
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/sim.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/stages.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/combat.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/loot.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/rewind.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/boss.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/tune.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/build.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/panels.cpp"
+    )
+    target_link_libraries(arpgsim PRIVATE rview2_engine)
+    target_include_directories(arpgsim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/client")
+    target_compile_options(arpgsim PRIVATE -ffp-contract=off)
+    file(GLOB_RECURSE ARPGTEST_SOURCES "client/arpgtest/*.cpp")
+    add_executable(arpgtest ${ARPGTEST_SOURCES})
+    target_compile_definitions(arpgtest PRIVATE SDL_MAIN_HANDLED)
+     target_link_libraries(arpgtest PRIVATE arpgsim rview2_engine)
+    add_executable(arpg
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/game.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/draw.cpp"
+    )
+    target_compile_definitions(arpg PRIVATE SDL_MAIN_HANDLED)
+    target_link_libraries(arpg PRIVATE arpgsim rview2_engine rview2_main)
 endif()
 
 include(CMakeLocal.txt OPTIONAL)
 
-target_compile_definitions(rview2 PRIVATE
+target_compile_definitions(rview2_engine PUBLIC
 "RVIEW_DEBUG=$<IF:$<CONFIG:Debug>,1,0>"
 "RVIEW_DEMO=$<BOOL:${RVIEW_DEMO}>"
 "RVIEW_METRICS=$<IF:$<BOOL:${RVIEW_NO_METRICS}>,0,1>"
@@ -484,20 +529,20 @@ target_compile_definitions(rview2 PRIVATE
 )
 
 if(NOT ANDROID)
-target_link_directories(rview2 PRIVATE
-    ${PROJECT_SOURCE_DIR}/cmake_more_cache/gns/lib
-    ${PROJECT_SOURCE_DIR}/cmake_more_cache/proto/lib
-    ${PROJECT_SOURCE_DIR}/cmake_more_cache/absl/lib
-    #${OPENSSL_ROOT}/lib64
-)
-target_compile_definitions(rview2 PRIVATE
-    STEAMNETWORKINGSOCKETS_STATIC_LINK=1
-    ABSL_OPTION_USE_STD_ORDERING=0
-    ABSL_USES_STD_ORDERING=0
-)
+    target_link_directories(rview2_engine PUBLIC
+        ${PROJECT_SOURCE_DIR}/cmake_more_cache/gns/lib
+        ${PROJECT_SOURCE_DIR}/cmake_more_cache/proto/lib
+        ${PROJECT_SOURCE_DIR}/cmake_more_cache/absl/lib
+        #${OPENSSL_ROOT}/lib64
+    )
+    target_compile_definitions(rview2_engine PUBLIC
+        STEAMNETWORKINGSOCKETS_STATIC_LINK=1
+        ABSL_OPTION_USE_STD_ORDERING=0
+        ABSL_USES_STD_ORDERING=0
+    )
 endif()
 
-target_compile_definitions(rview2 PRIVATE
+target_compile_definitions(rview2_engine PUBLIC
     RVIEW_HEADLESS=0
 )
 
@@ -513,12 +558,12 @@ if(ANDROID)
         set(CUSTOM_LIBCXX_LIB_DIR "${CUSTOM_LIBCXX_DIR}/lib/aarch64-unknown-linux-android")
     endif()
 
-    target_link_directories(rview2 PRIVATE "${CUSTOM_LIBCXX_LIB_DIR}")
+    target_link_directories(rview2_engine PUBLIC "${CUSTOM_LIBCXX_LIB_DIR}")
     
 endif()
 
-target_link_libraries(rview2
-    PRIVATE
+target_link_libraries(rview2_engine
+    PUBLIC
         "$<$<OR:$<CONFIG:Debug>,$<BOOL:${RVIEW_TRACY}>>:TracyClient>"
         SDL3::SDL3-static
         SDL3_image::SDL3_image-static
@@ -529,39 +574,39 @@ target_link_libraries(rview2
         rpmalloc_static
 )
 if(NOT ANDROID)
-target_link_libraries(rview2
-    PRIVATE
-        "-Wl,--start-group"
-        GameNetworkingSockets_s
-        OpenSSL::SSL
-        OpenSSL::Crypto
-        "-Wl,--end-group"
-)
+    target_link_libraries(rview2_engine
+        PUBLIC
+            "-Wl,--start-group"
+            GameNetworkingSockets_s
+            OpenSSL::SSL
+            OpenSSL::Crypto
+            "-Wl,--end-group"
+    )
 endif()
-target_link_libraries(rview2
-    PRIVATE
+target_link_libraries(rview2_engine
+    PUBLIC
         "$<$<PLATFORM_ID:Windows>:d3d12>"
         "$<$<PLATFORM_ID:Windows>:d3d11>"
         "$<$<PLATFORM_ID:Windows>:dxgi>"
         "$<$<PLATFORM_ID:Windows>:spout_dx>"
 )
 if(NOT ANDROID)
-if(UNIX)
-target_link_libraries(rview2
-    PRIVATE
-        c
-        pthread
-)
-else()
-target_link_libraries(rview2
-    PRIVATE
-        pthread                               #windows
-        # ws2_32                              #windows
-        DbgHelp                               #windows
-        winmm                                 #windows
-        iphlpapi                              #windows
-)
-endif()
+    if(UNIX)
+        target_link_libraries(rview2_engine
+            PUBLIC
+                c
+                pthread
+        )
+    else()
+        target_link_libraries(rview2_engine
+            PUBLIC
+                pthread                               #windows
+                # ws2_32                              #windows
+                DbgHelp                               #windows
+                winmm                                 #windows
+                iphlpapi                              #windows
+        )
+    endif()
 endif()
 
 if(ANDROID)
@@ -570,7 +615,7 @@ else()
     set(RVIEW2_PLATFORM_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/cmake_more_cache/gns/include/GameNetworkingSockets")
 endif()
 
-target_include_directories(rview2
+target_include_directories(rview2_engine
     BEFORE
     PUBLIC
         "${RVIEW2_PLATFORM_INCLUDE_DIR}"
@@ -587,7 +632,7 @@ target_include_directories(rview2
 )
 
 
-target_compile_options(rview2 PUBLIC
+target_compile_options(rview2_engine PUBLIC
     "$<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>,$<CONFIG:sanitize>>:-g>"
     "$<$<CONFIG:Debug>:-Wall;-Wextra;-Wunused-variable>"
     "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:Distribution>,$<CONFIG:BleedingEdge>,$<CONFIG:MinSizeRel>>:-O3;-DNDEBUG>"
@@ -606,22 +651,22 @@ target_compile_options(rview2 PUBLIC
     "$<$<CONFIG:Debug>:-Wno-missing-field-initializers>"
 
 )
-target_link_options(rview2 PUBLIC
+target_link_options(rview2_engine PUBLIC
     "$<$<CONFIG:sanitize>:-static-libasan>"
     "$<$<CONFIG:sanitize>:-fsanitize=address>"
 )
 if(NOT ANDROID)
-target_link_options(rview2 PRIVATE
-    # no idea here..
-    # "$<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>,$<CONFIG:sanitize>>:-static>"
+    target_link_options(rview2_engine PUBLIC
+        # no idea here..
+        # "$<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>,$<CONFIG:sanitize>>:-static>"
 
-    "$<$<AND:$<PLATFORM_ID:Windows>,$<OR:$<CONFIG:Distribution>,$<CONFIG:Release>,$<CONFIG:BleedingEdge>,$<CONFIG:MinSizeRel>>>:-mwindows>"
-    # "-static"
-    "-static-libgcc" "-static-libstdc++"
-)
+        "$<$<AND:$<PLATFORM_ID:Windows>,$<OR:$<CONFIG:Distribution>,$<CONFIG:Release>,$<CONFIG:BleedingEdge>,$<CONFIG:MinSizeRel>>>:-mwindows>"
+        # "-static"
+        "-static-libgcc" "-static-libstdc++"
+    )
 endif()
 
-target_link_libraries(rview2 PRIVATE
+target_link_libraries(rview2_engine PUBLIC
     # $<$<BOOL:${UNIX}>:c;pthread>
     # $<$<BOOL:${WIN32}>:pthread;DbgHelp;winmm;iphlpapi>
     "$<$<BOOL:${ANDROID}>:c++>"
@@ -702,40 +747,43 @@ add_custom_target(shaders_tar ALL DEPENDS ${ALL_SHADER_SPV_FILES})
 if(CMAKE_SYSTEM_NAME STREQUAL "Android")
     set(ASSET_OUT_DIR "${CMAKE_SOURCE_DIR}/androidbuild/app/src/main/assets")
 
-add_custom_target(assets ALL
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${ASSET_OUT_DIR}"
-    
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${PROJECT_SOURCE_DIR}/boot.json"
-        "${ASSET_OUT_DIR}/boot.json"
-        
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-        "${PROJECT_SOURCE_DIR}/resources"
-        "${ASSET_OUT_DIR}/resources"
+    add_custom_target(assets ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${ASSET_OUT_DIR}"
 
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-        "${PROJECT_BINARY_DIR}/$<CONFIG>/shaders" 
-        "${ASSET_OUT_DIR}/shaders"
-        
-    COMMENT "Syncing resources and configs..."
-)
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/boot.json"
+            "${ASSET_OUT_DIR}/boot.json"
+
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${PROJECT_SOURCE_DIR}/resources"
+            "${ASSET_OUT_DIR}/resources"
+
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${PROJECT_BINARY_DIR}/$<CONFIG>/shaders" 
+            "${ASSET_OUT_DIR}/shaders"
+
+        COMMENT "Syncing resources and configs..."
+    )
 else()
     set(ASSET_OUT_DIR "$<TARGET_FILE_DIR:rview2>")
 
-add_custom_target(assets ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${PROJECT_SOURCE_DIR}/boot.json"
-        "$<TARGET_FILE_DIR:rview2>/boot.json"
-        
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-        "${PROJECT_SOURCE_DIR}/resources"
-        "$<TARGET_FILE_DIR:rview2>/resources"
-    
-    COMMENT "syncing resources, shaders and configs..."
-)
+    add_custom_target(assets ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/boot.json"
+            "$<TARGET_FILE_DIR:rview2>/boot.json"
+
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${PROJECT_SOURCE_DIR}/resources"
+            "$<TARGET_FILE_DIR:rview2>/resources"
+
+        COMMENT "syncing resources, shaders and configs..."
+    )
 endif()
 add_dependencies(assets shaders_tar) # full circle
 add_dependencies(rview2 assets)
+if(NOT ANDROID)
+    add_dependencies(arpg assets)
+endif()
 
 add_custom_target(state
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

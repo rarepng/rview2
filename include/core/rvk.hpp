@@ -10,6 +10,7 @@
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
 #include <span>
+#include <cstddef>
 #include <iostream>
 #include <deque>
 #include <functional>
@@ -178,14 +179,16 @@ struct alignas(16) GPUInstanceData {
 	uint32_t modelID;
 	uint32_t jointOffset;
 	uint32_t isSkinned;
-	uint32_t indexCount;
+	uint32_t tint; // dbg :P can replace whenever
 	uint32_t firstIndex;
 	int32_t vertexOffset;
 	uint32_t morphWeightOffset;
 };
+static_assert(sizeof(GPUInstanceData) == 160 && offsetof(GPUInstanceData, tint) == 140, "mirrored in red.slang, field for field");
 
 struct alignas(16) GPUEntityState {
-	glm::vec4 position;
+	glm::vec3 position;
+	uint32_t tint; // dbg counterpart ^^^^^^
 	glm::quat rotation;
 	glm::vec4 scale;
 	uint32_t modelID;
@@ -193,6 +196,8 @@ struct alignas(16) GPUEntityState {
 	uint32_t isSkinned;
 	uint32_t morphWeightOffset;
 };
+static_assert(sizeof(GPUEntityState) == 64 && offsetof(GPUEntityState, tint) == 12 && offsetof(GPUEntityState, rotation) == 16,
+			  "mirrored in red.slang: std430 packs tint into position's fourth float");
 
 struct ssbodata {
 	size_t size{0};
@@ -328,7 +333,17 @@ namespace rview {
 #elifdef ANDROID
 			constexpr bool is_android = true;
 			constexpr bool is_windows = false;
+#else
+			constexpr bool is_windows = false;
+			constexpr bool is_android = false;
 #endif
+
+#if defined(__x86_64__) || defined(_M_X64)
+			constexpr bool is_x86_64 = true;
+#else
+			constexpr bool is_x86_64 = false;
+#endif
+
 			constexpr bool headless = RVIEW_HEADLESS;
 			// constexpr const char* ext_memory_win32 = "VK_KHR_external_memory_win32";
 		};

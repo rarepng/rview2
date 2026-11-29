@@ -500,8 +500,7 @@ namespace model_manager {
 							ZoneScopedN("bakeclip");
 							// ScopedJobGuard guard(*pCtx->pending_clips);
 
-							if (!gjobs.isrun() ||
-								(pCtx->dropID != 0xFFFFFFFF && gctokens[pCtx->dropID].load(std::memory_order_relaxed))) {
+							if (!gjobs.isrun() || (pCtx->dropID != 0xFFFFFFFF && gctokens[pCtx->dropID].load(std::memory_order_relaxed))) {
 								pCtx->pending_clips->fetch_sub(1, std::memory_order_release);
 								return;
 							}
@@ -571,9 +570,8 @@ namespace model_manager {
 										ZoneScopedN("bakebatch");
 										// ScopedJobGuard batchGuard(*pSubCtx->batchesPending);
 
-										if (!gjobs.isrun() ||
-											(pSubCtx->pCtx->dropID != 0xFFFFFFFF &&
-											 gctokens[pSubCtx->pCtx->dropID].load(std::memory_order_relaxed))) {
+										if (!gjobs.isrun() || (pSubCtx->pCtx->dropID != 0xFFFFFFFF &&
+															   gctokens[pSubCtx->pCtx->dropID].load(std::memory_order_relaxed))) {
 											// return;
 										} else {
 											// pointer containment unit
@@ -685,7 +683,7 @@ namespace model_manager {
 						},
 						jprio::low);
 				}
-				
+
 				gjobs.wjobs(pending_clips);
 				gm.lstep(mstep::bakeend);
 			}

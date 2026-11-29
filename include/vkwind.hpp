@@ -322,7 +322,8 @@ namespace vkwind {
 		double accumulator = 0.0;
 		const double fixed_dt = 1.0 / 60.0;
 		double target_fps = 144.0;
-		if (gm.bnocap()) target_fps = 0.0;
+		if (gm.bnocap())
+			target_fps = 0.0;
 		double target_frame_time = target_fps > 0.0 ? (1.0 / target_fps) : 0.0;
 
 		while (!mvkobjs.mshutdown) {
@@ -360,10 +361,11 @@ namespace vkwind {
 					elapsed_frame_time = static_cast<double>(frame_end - current_counter) / perf_freq;
 				}
 			}
-			
+
 			gjobs.msample();
 			gm.fend(gaiojobs.load(std::memory_order_relaxed) > 0 || !vkrenderer::g_commit_queue.empty());
-			if (gm.bquit()) mvkobjs.mshutdown = true;
+			if (gm.bquit())
+				mvkobjs.mshutdown = true;
 			FrameMark;
 		}
 	}

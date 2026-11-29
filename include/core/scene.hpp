@@ -18,6 +18,8 @@ struct alignas(64) SceneData {
 
 	alignas(64) std::array<uint32_t, MAX_ENTITIES> poolHandles{};
 
+	alignas(64) std::array<uint32_t, MAX_ENTITIES> tints{}; // dbg
+
 	alignas(64) std::atomic<uint32_t> entity_count{0};
 
 	inline uint32_t create_entity(uint32_t modelID, uint32_t poolHandle) {
@@ -33,6 +35,7 @@ struct alignas(64) SceneData {
 		rotations[id] = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 		modelIDs[id] = modelID;
 		poolHandles[id] = poolHandle;
+		tints[id] = 0xFFFFFFFFu; // dbg
 
 		return id;
 	}

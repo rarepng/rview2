@@ -25,7 +25,6 @@
 #include <model_manager.hpp>
 #include <dbg/metrics.hpp>
 
-enum InputKey : uint8_t { Key_W = 0, Key_S, Key_A, Key_D, Key_Q, Key_E, Key_RightClick, Input_Count };
 namespace rview {
 	namespace io {
 		inline void save_state_to_json() {
@@ -95,15 +94,11 @@ namespace vkrenderer {
 
 	// inline std::chrono::high_resolution_clock::time_point starttick = std::chrono::high_resolution_clock::now();
 
-	inline std::bitset<Input_Count> input_state;
-
 	inline lfmpmc<model_manager::StagingModelData, 32> pending_staging_models;
 	inline glm::vec3 playermoveto{0.0f};
 	inline glm::vec3 playerlookto{0.0f};
 
 
-	inline int mousex{0};
-	inline int mousey{0};
 	inline double mlasttick{0.0};
 
 	inline timer mframetimer{};
@@ -154,7 +149,6 @@ namespace vkrenderer {
 	void handleclick();
 	void handlemouse(double x, double y);
 	bool initscene(rvkbucket& mvkobjs);
-	void moveplayer();
 	void sdlevent(rvkbucket& mvkobjs, const SDL_Event& e);
 	void checkforanimupdates(rvkbucket& mvkobjs);
 	void updateanims(rvkbucket& mvkobjs);
@@ -167,7 +161,6 @@ namespace vkrenderer {
 	bool createcommandbuffer(rvkbucket& mvkobjs);
 	bool createsyncobjects(rvkbucket& mvkobjs);
 	bool initui(rvkbucket& mvkobjs);
-	void movecam(rvkbucket& mvkobjs);
 	bool initvma(rvkbucket& mvkobjs);
 	bool recreateswapchain(rvkbucket& mvkobjs);
 	float navmesh(float x, float z);

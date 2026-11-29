@@ -378,7 +378,8 @@ namespace model_manager {
 			if (!free_indices.pop(index)) {
 				// not silent anymore
 				if (!full_logged.exchange(true, std::memory_order_relaxed))
-					SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION, "anim pool registry is full (%u pools): new pools get the fallback pool", MAX_ANIM_POOLS);
+					SDL_LogCritical(
+						SDL_LOG_CATEGORY_APPLICATION, "anim pool registry is full (%u pools): new pools get the fallback pool", MAX_ANIM_POOLS);
 
 				return FALLBACK_POOL_HANDLE;
 			}
@@ -412,7 +413,8 @@ namespace model_manager {
 				uint32_t index = handle & 0xFFFF;
 				uint16_t gen = static_cast<uint16_t>(handle >> 16);
 
-				if (index < MAX_POOLS && generations[index].load(std::memory_order_acquire) == gen && is_active[index].load(std::memory_order_acquire)) {
+				if (index < MAX_POOLS && generations[index].load(std::memory_order_acquire) == gen &&
+					is_active[index].load(std::memory_order_acquire)) {
 					nameToHandle[pools[index].name + "_uid" + std::to_string(handle)] = handle;
 				}
 			}
@@ -432,7 +434,8 @@ namespace model_manager {
 				uint32_t index = handle & 0xFFFF;
 				uint16_t gen = static_cast<uint16_t>(handle >> 16);
 
-				if (index >= MAX_POOLS || generations[index].load(std::memory_order_acquire) != gen || !is_active[index].load(std::memory_order_acquire))
+				if (index >= MAX_POOLS || generations[index].load(std::memory_order_acquire) != gen ||
+					!is_active[index].load(std::memory_order_acquire))
 					continue;
 
 				AnimPoolData& pool = pools[index];
@@ -456,7 +459,7 @@ namespace model_manager {
 
 				nameToHandle.erase(pool.name + "_uid" + std::to_string(handle));
 
-				
+
 				if (!pool.localTracks.empty() || !pool.globalTransforms.empty() || !pool.finalJointDQs.empty()) {
 					reap(OrphanedCPUAnimData{std::move(pool.localTracks), std::move(pool.globalTransforms), std::move(pool.finalJointDQs)});
 				}
@@ -485,7 +488,7 @@ namespace model_manager {
 				}
 			}
 
-			
+
 			for (size_t h = 0; h < count; ++h) {
 				uint32_t index = handles[h] & 0xFFFF;
 
@@ -677,7 +680,7 @@ namespace model_manager {
 		}
 	};
 
-	
+
 	struct Registry {
 		static constexpr uint32_t MAX_ENTITIES = SceneData::MAX_ENTITIES;
 		std::array<uint32_t, MAX_ENTITIES> sparse;
@@ -730,6 +733,7 @@ namespace model_manager {
 			g_scene.scales[dense_idx] = glm::vec3(1.0f);
 			g_scene.modelIDs[dense_idx] = modelID;
 			g_scene.poolHandles[dense_idx] = FALLBACK_POOL_HANDLE;
+			g_scene.tints[dense_idx] = 0xFFFFFFFFu;
 
 			is_visible[dense_idx] = true;
 
@@ -784,6 +788,7 @@ namespace model_manager {
 				g_scene.scales[deleted_dense_idx] = g_scene.scales[last_dense_idx];
 				g_scene.modelIDs[deleted_dense_idx] = g_scene.modelIDs[last_dense_idx];
 				g_scene.poolHandles[deleted_dense_idx] = g_scene.poolHandles[last_dense_idx];
+				g_scene.tints[deleted_dense_idx] = g_scene.tints[last_dense_idx];
 
 				is_visible[deleted_dense_idx] = is_visible[last_dense_idx];
 				morph_weight_offsets[deleted_dense_idx] = morph_weight_offsets[last_dense_idx];
@@ -798,7 +803,7 @@ namespace model_manager {
 			}
 
 			sparse[e.index()] = 0xFFFFFFFF;
-			generations[e.index()]++;
+			generations[e.index()] = (generations[e.index()] + 1) & 0xFFF;
 			free_indices.push_back(e.index());
 
 			g_scene.entity_count.fetch_sub(1, std::memory_order_relaxed);
@@ -936,7 +941,7 @@ namespace model_manager {
 		}
 	}
 
-	
+
 	inline uint32_t PoolFrameIndex(const AnimPoolData& pool) {
 		float timePos = pool.currentTime;
 		bool loop = pool.loop;
@@ -968,10 +973,10 @@ namespace model_manager {
 			uint32_t frameIndex = PoolFrameIndex(pool);
 
 			if constexpr ((Flags & ANIM_FLAG_CPU_BAKED) != 0) {
-				
+
 				pool.currentFrameIndex[write_frame] = frameIndex;
 
-				
+
 				if ((static_cast<size_t>(frameIndex) + 1) * pool.jointCount > pool.finalJointDQs.size())
 					continue;
 
@@ -1005,8 +1010,8 @@ namespace model_manager {
 		}
 	}
 
-	
-	
+
+
 	inline bool AnimQuiet() {
 		for (auto& pending : g_anim_jobs_pending) {
 			if (pending.load(std::memory_order_acquire) != 0)
@@ -1016,8 +1021,8 @@ namespace model_manager {
 		return true;
 	}
 
-	
-	
+
+
 	inline void MarkPoolsInUse() {
 		g_pool_used_valid = false;
 
@@ -1039,9 +1044,9 @@ namespace model_manager {
 		g_pool_used_valid = true;
 	}
 
-	
-	
-	
+
+
+
 	inline void CatchUpPools(uint32_t read_frame) {
 		if (!g_pool_used_valid || !AnimQuiet())
 			return;
@@ -1055,7 +1060,8 @@ namespace model_manager {
 
 			const AnimPoolData& pool = g_animPoolRegistry.pools[p];
 
-			if (static_cast<uint8_t>(pool.pipelineFlags) != ANIM_FLAG_CPU_BAKED || pool.frameCount == 0 || pool.duration <= 0.0f || pool.jointCount == 0)
+			if (static_cast<uint8_t>(pool.pipelineFlags) != ANIM_FLAG_CPU_BAKED || pool.frameCount == 0 || pool.duration <= 0.0f ||
+				pool.jointCount == 0)
 				continue;
 
 			if (pool.globalJointOffset < MAX_SAFE_JOINTS || pool.globalJointOffset == 0xFFFFFFFF)
@@ -1079,8 +1085,8 @@ namespace model_manager {
 		if (g_animPoolRegistry.get_active_count() <= 1)
 			return;
 
-		
-		
+
+
 		tlarena& arena = g_anim_arenas[write_frame];
 		arena.reset();
 
@@ -1114,8 +1120,8 @@ namespace model_manager {
 				++cpu_baked;
 
 				if (g_pool_used_valid && !g_pool_used[p]) {
-					
-					
+
+
 					flagMask = ANIM_FLAG_GPU_BAKED;
 				} else {
 					g_pool_copied[write_frame][p] = 1;
@@ -1133,7 +1139,7 @@ namespace model_manager {
 		if (entry_count == 0)
 			return;
 
-		
+
 		for (uint8_t i = 0; i < MAX_FLAGS; ++i) {
 			if (bucket_counts[i] > 0) {
 				buckets[i] = static_cast<uint32_t*>(arena.allocate(bucket_counts[i] * sizeof(uint32_t), alignof(uint32_t)));
@@ -1178,8 +1184,8 @@ namespace model_manager {
 	}
 	inline std::mutex g_transfer_mtx;
 
-	
-	
+
+
 	struct ChunkUploader {
 		static constexpr size_t CHUNK_SIZE = 16 * 1024 * 1024;
 
@@ -1199,7 +1205,7 @@ namespace model_manager {
 		ChunkUploader(const ChunkUploader&) = delete;
 		ChunkUploader& operator=(const ChunkUploader&) = delete;
 
-		
+
 		explicit ChunkUploader(rvkbucket& objs, size_t stagingSize = CHUNK_SIZE)
 			: mvkobjs(objs), capacity(std::min(std::max<size_t>(stagingSize, 64 * 1024), CHUNK_SIZE)) {
 			VkBufferCreateInfo binfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -1240,7 +1246,7 @@ namespace model_manager {
 			recording = true;
 		}
 
-		
+
 		void flush() {
 			if (!recording)
 				return;
@@ -1264,8 +1270,8 @@ namespace model_manager {
 			used = 0;
 		}
 
-		
-		
+
+
 		void upload(GpuBuffer& dstBuffer, const void* srcData, size_t totalSize) {
 			if (totalSize == 0)
 				return;
@@ -1293,7 +1299,7 @@ namespace model_manager {
 			}
 
 			if (transferQFamily != graphicsQFamily) {
-				
+
 				VkBufferMemoryBarrier2 release{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
 				release.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 				release.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -1322,7 +1328,7 @@ namespace model_manager {
 		}
 	};
 
-	
+
 	inline void async_chunked_upload(rvkbucket& mvkobjs, GpuBuffer& dstBuffer, const void* srcData, size_t totalSize) {
 		if (totalSize == 0)
 			return;

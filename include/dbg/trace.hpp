@@ -8,12 +8,12 @@ namespace rdebug {
 
 	constexpr bool is_active = RVIEW_DEBUG;
 
-	// will get rid of preprocessors soon promise
-	#ifdef TRACY_ENABLE
-		constexpr bool has_tracy = true;
-	#else
-		constexpr bool has_tracy = false;
-	#endif
+// will get rid of preprocessors soon promise
+#ifdef TRACY_ENABLE
+	constexpr bool has_tracy = true;
+#else
+	constexpr bool has_tracy = false;
+#endif
 
 	inline PFN_vkSetDebugUtilsObjectNameEXT SetObjectName = nullptr;
 	inline PFN_vkCmdBeginDebugUtilsLabelEXT CmdBeginLabel = nullptr;

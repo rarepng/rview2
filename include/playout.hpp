@@ -255,14 +255,14 @@ namespace playout {
 		}
 
 		gexitq.enqueue(tdphase::device,
-						[device = objs.vkdevice.device,
-						 layout = rview::core::globalBindlessLayout,
-						 pool = rview::core::globalBindlessPool,
-						 playout = rview::core::globalPipelineLayout]() {
-							vkDestroyPipelineLayout(device, playout, nullptr);
-							vkDestroyDescriptorPool(device, pool, nullptr);
-							vkDestroyDescriptorSetLayout(device, layout, nullptr);
-						});
+					   [device = objs.vkdevice.device,
+						layout = rview::core::globalBindlessLayout,
+						pool = rview::core::globalBindlessPool,
+						playout = rview::core::globalPipelineLayout]() {
+						   vkDestroyPipelineLayout(device, playout, nullptr);
+						   vkDestroyDescriptorPool(device, pool, nullptr);
+						   vkDestroyDescriptorSetLayout(device, layout, nullptr);
+					   });
 
 		return true;
 	}

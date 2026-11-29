@@ -42,7 +42,8 @@ StructuredBuffer<DualQuatScale> staticAnimBuffers[];
 StructuredBuffer<GPUEntityState> entityStates[];
 
 struct GPUEntityState {
-  float4 position;
+  float3 position;
+  uint tint; // dbg
   float4 rotation;
   float4 scale;
   uint modelID;
@@ -60,6 +61,7 @@ struct PXin {
   float2 uv;
   float4 vColor;
   nointerpolation uint materialID;
+  nointerpolation uint tint;
 };
 
 struct DualQuatScale {
@@ -368,7 +370,7 @@ struct GPUInstanceData {
   uint modelID;
   uint jointOffset;
   uint isSkinned;
-  uint indexCount;
+  uint tint; // dbg counterpart counterpart
   uint firstIndex;
   int vertexOffset;
   uint morphWeightOffset;
@@ -393,6 +395,7 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
   out.tangent = float3(0);
   out.bitangent = float3(0);
   out.vColor = float4(1);
+  out.tint = 0xFFFFFFFF; // dbg
 
   uint16_t2 unpacked = bit_cast<uint16_t2>(id);
   uint globalPrimID = WaveReadLaneFirst((uint)unpacked.x);
@@ -634,6 +637,7 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
   out.uv = inUv;
 
   out.materialID = prim.materialID;
+  out.tint = inst.tint;
   out.normal = normalize(mul(normalMat, inNormal));
 
   return out;
@@ -661,6 +665,11 @@ float4 pxmain(PXin in) : SV_Target {
   float metallic = mat.metallicFactor;
   float3 baseColor = mat.baseColorFactor.rgb * in.vColor.rgb;
   float alpha = mat.baseColorFactor.a * in.vColor.a;
+
+  // DBG
+  float4 tint = float4(float(in.tint & 0xFF), float((in.tint >> 8) & 0xFF), float((in.tint >> 16) & 0xFF), float(in.tint >> 24)) / 255.0;
+  baseColor *= tint.rgb;
+  alpha *= tint.a;
 
   if (mat.albedoIdx < 0xAAAAAAAA) {
     float4 texColor = tex[mat.albedoIdx].Sample(in.uv);
@@ -807,7 +816,7 @@ void cxmain(uint3 threadID: SV_DispatchThreadID) {
   GPUEntityState state = entityStates[pc.frameIndex][instanceID];
   if (state.modelID == 0xFFFFFFFF) return;
 
-  float4x4 worldTransform = buildTransform(state.position.xyz, state.rotation, state.scale.xyz);
+  float4x4 worldTransform = buildTransform(state.position, state.rotation, state.scale.xyz);
   
   float3x3 norm3x3 = getNormalMatrix(worldTransform);
   float4x4 normalTransform = {
@@ -822,7 +831,7 @@ void cxmain(uint3 threadID: SV_DispatchThreadID) {
   instanceData[pc.frameIndex][instanceID].modelID = state.modelID;
   instanceData[pc.frameIndex][instanceID].jointOffset = state.jointOffset;
   instanceData[pc.frameIndex][instanceID].isSkinned = state.isSkinned;
-  instanceData[pc.frameIndex][instanceID].indexCount = 0; 
+  instanceData[pc.frameIndex][instanceID].tint = state.tint; //dbg
   instanceData[pc.frameIndex][instanceID].firstIndex = 0;
   instanceData[pc.frameIndex][instanceID].vertexOffset = 0;
   instanceData[pc.frameIndex][instanceID].morphWeightOffset = state.morphWeightOffset;

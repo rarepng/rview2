@@ -295,10 +295,8 @@ namespace rview::rvk::tex {
 		void* fileData = SDL_LoadFile(targetPath, &fileSize);
 
 		if (!fileData) {
-			SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-						 "[rview2] [Error] file DOES NOT EXIST or SDL_LoadFile failed for %s:\n %s",
-						 targetPath,
-						 SDL_GetError());
+			SDL_LogError(
+				SDL_LOG_CATEGORY_APPLICATION, "[rview2] [Error] file DOES NOT EXIST or SDL_LoadFile failed for %s:\n %s", targetPath, SDL_GetError());
 			return false;
 		}
 

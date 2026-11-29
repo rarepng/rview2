@@ -88,7 +88,7 @@ template <typename T, size_t Capacity> struct lfmpmc {
 		}
 	}
 
-	
+
 	[[gnu::always_inline]] inline bool push(T&& data) noexcept {
 		cell* ccell = nullptr;
 		size_t pos = eqpos.load(std::memory_order_relaxed);
@@ -163,13 +163,13 @@ struct teardown {
 		std::move_only_function<void()> func;
 	};
 
-	
-	
+
+
 	static node* closed() noexcept {
 		return reinterpret_cast<node*>(static_cast<uintptr_t>(1));
 	}
 
-	
+
 	[[gnu::always_inline]] inline bool enqueue(tdphase phase, std::move_only_function<void()>&& func) {
 		node* n = new node{nullptr, static_cast<int>(phase), std::move(func)};
 		node* head = pqueue.load(std::memory_order_acquire);
@@ -195,8 +195,8 @@ struct teardown {
 
 		dead.store(true, std::memory_order_release);
 
-		
-		
+
+
 		std::vector<node*> nodes;
 
 		for (node* n = head; n != nullptr; n = n->next) {
@@ -205,7 +205,7 @@ struct teardown {
 
 		std::stable_sort(nodes.begin(), nodes.end(), [](const node* a, const node* b) { return a->phase < b->phase; });
 
-		
+
 		for (node* n : nodes) {
 			n->func();
 		}
@@ -279,7 +279,7 @@ struct tlarena {
 
 	std::vector<blk> blocks;
 	size_t dbsize = 0;
-	size_t cbidx = 0; 
+	size_t cbidx = 0;
 
 	tlarena() = default;
 
@@ -288,7 +288,7 @@ struct tlarena {
 		blocks.emplace_back(ibsize);
 	}
 
-	
+
 	void prewarm() noexcept {
 		for (auto& block : blocks) {
 			memset(block.data.get(), 0, block.capacity);
@@ -308,7 +308,7 @@ struct tlarena {
 		size_t padding = (0 - caddr) & (align - 1);
 
 		while (cblk->offset + padding + size > cblk->capacity) [[unlikely]] {
-			
+
 			if (cbidx + 1 == blocks.size()) {
 				size_t ncap = std::max(dbsize, size + align);
 				blocks.emplace_back(ncap);
@@ -326,7 +326,7 @@ struct tlarena {
 		return ptr;
 	}
 
-	
+
 	void reset() noexcept {
 		for (auto& block : blocks) {
 			block.offset = 0;
@@ -335,7 +335,7 @@ struct tlarena {
 		cbidx = 0;
 	}
 
-	
+
 	void trim() noexcept {
 		reset();
 
@@ -365,11 +365,11 @@ enum struct jprio { high, low };
 struct threadpool {
 	inline static constexpr uint32_t HPQCAP = 1024;
 	inline static constexpr uint32_t LPQCAP = 4096;
-	
-	
+
+
 	inline static constexpr uint32_t WSPINS = 0;
-	
-	
+
+
 	inline static constexpr uint32_t HWORKERS = 1;
 
 	threadpool() = default;
@@ -406,7 +406,7 @@ struct threadpool {
 		running.store(false, std::memory_order_seq_cst);
 		std::atomic_thread_fence(std::memory_order_seq_cst);
 
-		
+
 		while (cidle(nidle)) {
 			javail.release();
 		}
@@ -421,7 +421,7 @@ struct threadpool {
 			}
 		}
 
-		
+
 		while (hexec(true)) {}
 	}
 
@@ -432,7 +432,7 @@ struct threadpool {
 	template <typename F> void enqueue(F&& f, jprio priority = jprio::high) {
 		job njob = job::make(std::forward<F>(f));
 
-		
+
 		if (stopped.load(std::memory_order_acquire)) [[unlikely]] {
 			njob.rdispose();
 			return;
@@ -461,12 +461,12 @@ struct threadpool {
 		if (full) [[unlikely]]
 			nfull.fetch_add(1, std::memory_order_relaxed);
 
-		
-		
+
+
 		std::atomic_thread_fence(std::memory_order_seq_cst);
 
-		
-		
+
+
 		if (priority == jprio::high && cidle(hnidle)) {
 			hjavail.release();
 			gm.jrel(true);
@@ -475,19 +475,19 @@ struct threadpool {
 			javail.release();
 		}
 
-		
+
 		if (stopped.load(std::memory_order_seq_cst)) [[unlikely]] {
 			while (hexec(true)) {}
 		}
 	}
 
-	
-	
+
+
 	bool hlow() const noexcept {
 		return tlow || !running.load(std::memory_order_acquire);
 	}
 
-	
+
 	bool hexec(bool lowok = true) noexcept {
 		job cjob;
 
@@ -514,7 +514,7 @@ struct threadpool {
 		return false;
 	}
 
-	
+
 	void wjobs(std::atomic<int>& pcount) noexcept {
 		const uint64_t mt = gm.wjbegin();
 		while (pcount.load(std::memory_order_acquire) > 0) {
@@ -525,20 +525,23 @@ struct threadpool {
 		gm.wjend(mt);
 	}
 
-	
+
 	void msample() const noexcept {
 		auto depth = [](const auto& q) noexcept {
 			const std::ptrdiff_t d = static_cast<std::ptrdiff_t>(q.eqpos.load(std::memory_order_relaxed) - q.dqpos.load(std::memory_order_relaxed));
 			return static_cast<uint32_t>(d > 0 ? d : 0);
 		};
 
-		gm.jsample(depth(hpqueue), depth(lpqueue), static_cast<uint32_t>(nidle.load(std::memory_order_relaxed)),
-				   static_cast<uint32_t>(hnidle.load(std::memory_order_relaxed)), nfull.load(std::memory_order_relaxed));
+		gm.jsample(depth(hpqueue),
+				   depth(lpqueue),
+				   static_cast<uint32_t>(nidle.load(std::memory_order_relaxed)),
+				   static_cast<uint32_t>(hnidle.load(std::memory_order_relaxed)),
+				   nfull.load(std::memory_order_relaxed));
 	}
 
-	
+
 	template <typename F> void pfor(uint32_t total, uint32_t bsize, F&& fn) {
-		
+
 		static_assert(std::is_nothrow_invocable_v<F&, uint32_t, uint32_t>, "pfor body must not throw: mark it noexcept");
 
 		if (total == 0)
@@ -547,7 +550,7 @@ struct threadpool {
 		if (bsize == 0) [[unlikely]]
 			bsize = total;
 
-		
+
 		uint32_t nbatches = static_cast<uint32_t>((static_cast<uint64_t>(total) + bsize - 1) / bsize);
 
 		if (nbatches == 1) {
@@ -562,7 +565,7 @@ struct threadpool {
 			uint32_t bstart = i * bsize;
 			uint32_t bend = bstart + bsize;
 
-			
+
 			enqueue([pfn = std::addressof(fn), pc = &pcount, bstart, bend]() noexcept {
 				sjguard guard(*pc);
 				(*pfn)(bstart, bend);
@@ -578,14 +581,14 @@ struct threadpool {
 	// $&#@ it we ball x2
 	std::counting_semaphore<std::numeric_limits<std::ptrdiff_t>::max()> javail{0};
 	std::counting_semaphore<std::numeric_limits<std::ptrdiff_t>::max()> hjavail{0};
-	std::atomic<int> nidle{0};  
-	std::atomic<int> hnidle{0}; 
+	std::atomic<int> nidle{0};
+	std::atomic<int> hnidle{0};
 	std::atomic<bool> running{false};
 	std::atomic<bool> stopped{false};
-	std::atomic<uint64_t> nfull{0}; 
+	std::atomic<uint64_t> nfull{0};
 
 	std::vector<std::thread> workers;
-	inline static thread_local bool tlow = false; 
+	inline static thread_local bool tlow = false;
 
 	void wloop(bool lowok) {
 		rdebug::set_thread_name("worker");
@@ -617,14 +620,14 @@ struct threadpool {
 			if (found)
 				continue;
 
-			
-			
+
+
 			cnidle.fetch_add(1, std::memory_order_seq_cst);
 			std::atomic_thread_fence(std::memory_order_seq_cst);
 
 			if (hexec(lowok) || !running.load(std::memory_order_seq_cst)) {
-				
-				
+
+
 				if (cidle(cnidle))
 					continue;
 			}
@@ -683,15 +686,15 @@ struct gcworker {
 	template <typename F> void enqueue(F&& f) {
 		job njob = job::make(std::forward<F>(f));
 
-		
+
 		if (stopped.load(std::memory_order_acquire)) [[unlikely]] {
 			njob.rdispose();
 			return;
 		}
 
 		while (!queue.push(njob)) {
-			
-			
+
+
 			if (tself == this || !running.load(std::memory_order_acquire)) {
 				hexec();
 			} else {
@@ -699,7 +702,7 @@ struct gcworker {
 			}
 		}
 
-		
+
 		std::atomic_thread_fence(std::memory_order_seq_cst);
 
 		if (cidle(nidle))
@@ -744,7 +747,7 @@ struct gcworker {
 			if (!running.load(std::memory_order_acquire))
 				break;
 
-			
+
 			nidle.fetch_add(1, std::memory_order_seq_cst);
 			std::atomic_thread_fence(std::memory_order_seq_cst);
 

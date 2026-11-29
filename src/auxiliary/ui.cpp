@@ -117,10 +117,13 @@ bool ui::init(rvkbucket& renderData) {
 static uint32_t g_selected_entity = 0xFFFFFFFF;
 static int active_ik_gizmo_chain = 0;
 
-void ui::createdbgframe(rvkbucket& renderData) {
+void ui::beginframe() {
 	ImGui_ImplVulkan_NewFrame();
 	ImGui_ImplSDL3_NewFrame();
 	ImGui::NewFrame();
+}
+
+void ui::createdbgframe(rvkbucket& renderData) {
 	ImGuizmo::BeginFrame();
 
 	ImGui_ImplSDL3_ProcessEvent(&renderData.e);

@@ -12,31 +12,56 @@
 #include <ctime>
 
 #ifndef RVIEW_METRICS
-#define RVIEW_METRICS 1
+#	define RVIEW_METRICS 1
 #endif
 
 #ifndef RVIEW_CONFIG
-#define RVIEW_CONFIG "unknown"
+#	define RVIEW_CONFIG "unknown"
 #endif
 
 enum struct mphase : uint8_t { loading, steady, count };
-enum struct mstage : uint8_t { fence, setup, acquire, events, intake, commit, deathrow, kills, statechg, quiet, poolprep, dispatch, instances, assetsync, record, graph, ui, lockwait, submit, present, tail, count };
+enum struct mstage : uint8_t {
+	fence,
+	setup,
+	acquire,
+	events,
+	intake,
+	commit,
+	deathrow,
+	kills,
+	statechg,
+	quiet,
+	poolprep,
+	dispatch,
+	instances,
+	assetsync,
+	record,
+	graph,
+	ui,
+	lockwait,
+	submit,
+	present,
+	tail,
+	count
+};
 enum struct mmark : uint8_t { mainentry, initdone, firstframe, firstmodel, allboot, quit, joined, cleaned, count };
 enum struct mstep : uint8_t { queued, started, bakebegin, bakeend, parsed, committed, pushed, ended, spawned, count };
 enum struct mbench : uint8_t { none, boot, quit, count };
 
 // names for the report, in enum order
-inline constexpr const char* mphasename[] = { "loading", "steady" };
-inline constexpr const char* mstagename[] = { "fence", "setup", "acquire", "events", "intake", "commit", "deathrow", "kills", "statechg", "quiet", "poolprep", "dispatch", "instances", "assetsync", "record", "graph", "ui", "lockwait", "submit", "present", "tail" };
-inline constexpr const char* mmarkname[] = { "mainentry", "initdone", "firstframe", "firstmodel", "allboot", "quit", "joined", "cleaned" };
-inline constexpr const char* mkindname[] = { "unknown", "general", "highonly", "main" };
-inline constexpr const char* mbenchname[] = { "none", "boot", "quit" };
+inline constexpr const char* mphasename[] = {"loading", "steady"};
+inline constexpr const char* mstagename[] = {"fence",  "setup",	   "acquire", "events",	  "intake",	  "commit",	   "deathrow",
+											 "kills",  "statechg", "quiet",	  "poolprep", "dispatch", "instances", "assetsync",
+											 "record", "graph",	   "ui",	  "lockwait", "submit",	  "present",   "tail"};
+inline constexpr const char* mmarkname[] = {"mainentry", "initdone", "firstframe", "firstmodel", "allboot", "quit", "joined", "cleaned"};
+inline constexpr const char* mkindname[] = {"unknown", "general", "highonly", "main", "sim"};
+inline constexpr const char* mbenchname[] = {"none", "boot", "quit"};
 
 static_assert(sizeof(mphasename) / sizeof(mphasename[0]) == static_cast<uint32_t>(mphase::count));
 static_assert(sizeof(mstagename) / sizeof(mstagename[0]) == static_cast<uint32_t>(mstage::count));
 static_assert(sizeof(mmarkname) / sizeof(mmarkname[0]) == static_cast<uint32_t>(mmark::count));
 static_assert(sizeof(mbenchname) / sizeof(mbenchname[0]) == static_cast<uint32_t>(mbench::count));
- 
+
 struct mhist {
 	inline static constexpr uint32_t SUB = 32;
 	inline static constexpr uint32_t NB = 60 * SUB;
@@ -128,55 +153,52 @@ double mos_startms() noexcept;
 
 #if RVIEW_METRICS
 
-#include <tracy/Tracy.hpp>
-#include <tracy/TracyC.h>
+#	include <tracy/Tracy.hpp>
+#	include <tracy/TracyC.h>
 
-#ifdef TRACY_ENABLE
+#	ifdef TRACY_ENABLE
 inline constexpr bool mtracy = true; // !!
 using mzctx = TracyCZoneCtx;
 
 inline constexpr ___tracy_source_location_data mzloc[] = {
-	{ "fence", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "setup", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "acquire", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "events", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "intake", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "commit", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "deathrow", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "kills", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "statechg", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "quiet", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "poolprep", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "dispatch", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "instances", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "assetsync", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "record", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "graph", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "ui", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "lockwait", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "submit", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "present", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 },
-	{ "tail", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0 }
-};
+	{"fence", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},	 {"setup", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"acquire", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},	 {"events", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"intake", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},	 {"commit", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"deathrow", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},	 {"kills", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"statechg", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},	 {"quiet", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"poolprep", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},	 {"dispatch", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"instances", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0}, {"assetsync", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"record", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},	 {"graph", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"ui", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},		 {"lockwait", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"submit", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},	 {"present", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0},
+	{"tail", "draw", __FILE__, static_cast<uint32_t>(__LINE__), 0}};
 
 static_assert(sizeof(mzloc) / sizeof(mzloc[0]) == static_cast<uint32_t>(mstage::count));
 
-inline mzctx mzbegin(mstage s) noexcept { return ___tracy_emit_zone_begin(&mzloc[static_cast<uint32_t>(s)], 1); }
-inline void mzend(mzctx c) noexcept { ___tracy_emit_zone_end(c); }
-inline void mzmsg(const char* s, std::size_t n) noexcept { TracyMessage(s, n); }
-#else
+inline mzctx mzbegin(mstage s) noexcept {
+	return ___tracy_emit_zone_begin(&mzloc[static_cast<uint32_t>(s)], 1);
+}
+inline void mzend(mzctx c) noexcept {
+	___tracy_emit_zone_end(c);
+}
+inline void mzmsg(const char* s, std::size_t n) noexcept {
+	TracyMessage(s, n);
+}
+#	else
 inline constexpr bool mtracy = false;
 struct mzctx {};
-inline mzctx mzbegin(mstage) noexcept { return {}; }
+inline mzctx mzbegin(mstage) noexcept {
+	return {};
+}
 inline void mzend(mzctx) noexcept {}
 inline void mzmsg(const char*, std::size_t) noexcept {}
-#endif
+#	endif
 
-#ifdef RVIEW_DEMO
+#	ifdef RVIEW_DEMO
 inline constexpr int mdemo = RVIEW_DEMO ? 1 : 0;
-#else
+#	else
 inline constexpr int mdemo = 0;
-#endif
+#	endif
 
 inline uint64_t mnow() noexcept {
 	return SDL_GetPerformanceCounter();
@@ -200,7 +222,7 @@ struct alignas(64) mwslot {
 	mhist run[2]{}; // 0 high, 1 low
 	mhist wake{};
 	mhist animwait[2]{}; // 0 loading, 1 steady
-	mhist animrun[2]{}; // //
+	mhist animrun[2]{};	 // //
 };
 
 struct metrics {
@@ -223,7 +245,7 @@ struct metrics {
 		uint64_t quietframes = 0;
 	};
 
-	
+
 	struct wrec {
 		uint64_t frame, work, interval;
 		uint64_t st[NST];
@@ -244,28 +266,28 @@ struct metrics {
 		std::atomic<uint32_t> joints;
 	};
 
-	
-	uint64_t tbegin = 0;  
-	uint64_t tstage = 0;  
-	uint64_t tend = 0;    
-	uint64_t work = 0;    
-	uint64_t st[NST]{};   
-	uint8_t cur = 0;      
-	bool open = false;    
-	bool live = false;    
-	bool closed = false;  
-	bool fq = false;      
+
+	uint64_t tbegin = 0;
+	uint64_t tstage = 0;
+	uint64_t tend = 0;
+	uint64_t work = 0;
+	uint64_t st[NST]{};
+	uint8_t cur = 0;
+	bool open = false;
+	bool live = false;
+	bool closed = false;
+	bool fq = false;
 	mzctx zctx{};
 	bool zopen = false;
 
-	
-	
+
+
 	std::atomic<uint64_t> uiticks{0};
 
-	uint64_t freq = 0;    
-	uint64_t nframes = 0; 
-	uint32_t nworst = 0;  
-	uint32_t wlo = 0;     
+	uint64_t freq = 0;
+	uint64_t nframes = 0;
+	uint32_t nworst = 0;
+	uint32_t wlo = 0;
 
 	pstat ps[NPH]{};
 	wrec worst[NWORST]{};
@@ -276,7 +298,7 @@ struct metrics {
 	lrec loads[NLOADS]{};
 
 	std::atomic<uint8_t> curphase{0};
-	std::atomic<uint64_t> trel[2]{}; 
+	std::atomic<uint64_t> trel[2]{};
 	std::atomic<uint32_t> nslots{0};
 	mwslot slots[NSLOTS + 1]{};
 
@@ -296,10 +318,15 @@ struct metrics {
 	uint64_t plast = 0, ppeak = 0;
 	uint64_t vused = 0, vpeak = 0, vbud = 0;
 
+	mhist simwork{};
+	mhist simlate{};
+	uint64_t simticks = 0;
+	uint64_t simdropped = 0;
+
 	inline static thread_local uint32_t curload = NOLOAD;
 	inline static thread_local uint32_t curdepth = 0;
 	inline static thread_local mwslot* myslot = nullptr;
-	
+
 	void fbegin() noexcept {
 		for (uint32_t i = 0; i < NST; ++i)
 			st[i] = 0;
@@ -313,7 +340,7 @@ struct metrics {
 		tbegin = mnow();
 	}
 
-	
+
 	void stage(mstage s) noexcept {
 		const uint64_t t = mnow();
 
@@ -336,18 +363,18 @@ struct metrics {
 		open = true;
 	}
 
-	
+
 	void quiet(bool q) noexcept {
 		fq = q;
 	}
 
-	
-	
+
+
 	void uipass(uint64_t d) noexcept {
 		uiticks.fetch_add(d, std::memory_order_relaxed);
 	}
 
-	
+
 	void fclose() noexcept {
 		const uint64_t t = mnow();
 
@@ -370,7 +397,7 @@ struct metrics {
 		work = t - tbegin;
 	}
 
-	
+
 	void fend(bool loading) noexcept {
 		if (!closed)
 			return;
@@ -380,7 +407,7 @@ struct metrics {
 
 		const uint64_t t = mnow();
 		const bool first = nframes == 0;
-		const uint64_t iv = first ? 0 : t - tend; 
+		const uint64_t iv = first ? 0 : t - tend;
 		tend = t;
 
 		if (first)
@@ -404,7 +431,7 @@ struct metrics {
 		++p.frames;
 		p.quietframes += fq ? 1u : 0u;
 
-		
+
 		if (nworst < NWORST) {
 			wput(nworst++, ph, iv);
 
@@ -434,8 +461,8 @@ struct metrics {
 						top = i;
 
 				char buf[128];
-				const int n = std::snprintf(buf, sizeof(buf), "hitch: interval %.2f ms, work %.2f ms, %s %.2f ms",
-					ivms, mms(work), mstagename[top], mms(st[top]));
+				const int n = std::snprintf(
+					buf, sizeof(buf), "hitch: interval %.2f ms, work %.2f ms, %s %.2f ms", ivms, mms(work), mstagename[top], mms(st[top]));
 
 				if (n > 0) {
 					const std::size_t len = static_cast<std::size_t>(n) < sizeof(buf) ? static_cast<std::size_t>(n) : sizeof(buf) - 1u;
@@ -460,16 +487,26 @@ struct metrics {
 		fq = false;
 	}
 
-	
+
 	void gpu(uint64_t ns) noexcept {
 		ps[curphase.load(std::memory_order_relaxed) ? 1u : 0u].gpu.add(ns);
 	}
 
-	
+
 	void vmem(uint64_t used, uint64_t budget) noexcept {
 		vused = used;
 		vpeak = used > vpeak ? used : vpeak;
 		vbud = budget;
+	}
+
+	void stick(uint64_t work, uint64_t late) noexcept {
+		simwork.add(work);
+		simlate.add(late);
+		++simticks;
+	}
+
+	void sdrop(uint64_t n) noexcept {
+		simdropped += n;
 	}
 
 	void mark(mmark m) noexcept {
@@ -486,7 +523,7 @@ struct metrics {
 		}
 	}
 
-	
+
 	uint32_t lnew(const char* path) noexcept {
 		const uint32_t id = nloads.load(std::memory_order_relaxed);
 
@@ -505,7 +542,7 @@ struct metrics {
 		for (; len < 47u && base[len]; ++len)
 			l.name[len] = base[len];
 
-		
+
 		while (len > 0 && (static_cast<unsigned char>(base[len]) & 0xC0u) == 0x80u)
 			--len;
 
@@ -515,7 +552,7 @@ struct metrics {
 		return id;
 	}
 
-	
+
 	uint32_t lenter(uint32_t id) noexcept {
 		const uint32_t prev = curload;
 		const uint32_t d = curdepth;
@@ -558,7 +595,7 @@ struct metrics {
 		loads[id].joints.store(joints, std::memory_order_relaxed);
 	}
 
-	
+
 	void lspawn(uint32_t id) noexcept {
 		if (id >= NLOADS)
 			return;
@@ -602,7 +639,7 @@ struct metrics {
 		return mnow();
 	}
 
-	
+
 	void jend(uint64_t t0, bool low) noexcept {
 		const uint64_t d = mnow() - t0;
 		mwslot& s = slot();
@@ -627,7 +664,7 @@ struct metrics {
 			s.depth = dp - 1u;
 	}
 
-	
+
 	uint64_t wjbegin() noexcept {
 		return slot().depth == 1u ? mnow() : 0u;
 	}
@@ -661,7 +698,7 @@ struct metrics {
 		s.animrun[p].add(run);
 	}
 
-	
+
 	void jsample(uint32_t qhigh, uint32_t qlow, uint32_t idle, uint32_t hidle, uint64_t nfull) noexcept {
 		qdepth[0].add(qhigh);
 		qdepth[1].add(qlow);
@@ -674,7 +711,7 @@ struct metrics {
 		TracyPlot("workers parked", static_cast<int64_t>(idle) + static_cast<int64_t>(hidle));
 	}
 
-	
+
 	void bargs(int argc, char** argv) noexcept {
 		bmode = mbench::none;
 		bsecs = 0.0;
@@ -723,7 +760,7 @@ struct metrics {
 		return bnc;
 	}
 
-	
+
 	bool bquit() const noexcept {
 		if (bmode == mbench::none)
 			return false;
@@ -738,19 +775,19 @@ struct metrics {
 		return now >= t0 && mms(now - t0) >= bsecs * 1000.0;
 	}
 
-	
+
 	void report() noexcept {
 		const long long t = static_cast<long long>(std::time(nullptr));
 		const char* mode = bmode == mbench::none ? "run" : mbenchname[static_cast<uint32_t>(bmode)];
 		char path[128];
 
-		(void)SDL_CreateDirectory("perf"); 
+		(void)SDL_CreateDirectory("perf");
 
 		std::snprintf(path, sizeof(path), "perf/%s-%s-%lld.json", mode, RVIEW_CONFIG, t);
 
 		if (std::FILE* f = std::fopen(path, "wb")) {
 			wjson(f);
-			std::fclose(f); 
+			std::fclose(f);
 			SDL_Log("%s", path);
 		}
 
@@ -766,7 +803,7 @@ struct metrics {
 		return v > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(v);
 	}
 
-	
+
 	void wput(uint32_t i, mphase ph, uint64_t iv) noexcept {
 		wrec& w = worst[i];
 		w.frame = nframes;
@@ -779,7 +816,7 @@ struct metrics {
 			w.st[k] = st[k];
 	}
 
-	
+
 	void wfind() noexcept {
 		wlo = 0;
 
@@ -788,18 +825,18 @@ struct metrics {
 				wlo = i;
 	}
 
-	
+
 	static uint64_t mticks(double ms) noexcept {
 		return static_cast<uint64_t>(ms / mms(1));
 	}
 
-	
+
 	static void wms(std::FILE* f, const char* pre, double ms) noexcept {
 		const unsigned long long v = static_cast<unsigned long long>(ms * 10000.0 + 0.5);
 		std::fprintf(f, "%s%llu.%04llu", pre, v / 10000u, v % 10000u);
 	}
 
-	
+
 	static void wnum(std::FILE* f, const char* pre, double x) noexcept {
 		const double c = x > 1e9 ? 1e9 : (x < 0.0 ? 0.0 : x);
 		const unsigned long long v = static_cast<unsigned long long>(c * 10000.0 + 0.5);
@@ -820,7 +857,7 @@ struct metrics {
 		std::fprintf(f, "%s%llu.%0*llu", pre, v / 10000u, d, frac);
 	}
 
-	
+
 	static void whist(std::FILE* f, const mhist& h, bool full, bool over) noexcept {
 		wms(f, "{ \"mean\": ", h.n ? mms(h.sum) / static_cast<double>(h.n) : 0.0);
 		wms(f, ", \"p50\": ", mms(h.pct(0.50)));
@@ -836,16 +873,17 @@ struct metrics {
 		wms(f, ", \"max\": ", mms(h.hi));
 
 		if (over)
-			std::fprintf(f, ", \"over_8_33\": %llu, \"over_16_67\": %llu, \"over_33_33\": %llu, \"over_100\": %llu",
-				static_cast<unsigned long long>(h.above(mticks(8.33))),
-				static_cast<unsigned long long>(h.above(mticks(16.67))),
-				static_cast<unsigned long long>(h.above(mticks(33.33))),
-				static_cast<unsigned long long>(h.above(mticks(100.0))));
+			std::fprintf(f,
+						 ", \"over_8_33\": %llu, \"over_16_67\": %llu, \"over_33_33\": %llu, \"over_100\": %llu",
+						 static_cast<unsigned long long>(h.above(mticks(8.33))),
+						 static_cast<unsigned long long>(h.above(mticks(16.67))),
+						 static_cast<unsigned long long>(h.above(mticks(33.33))),
+						 static_cast<unsigned long long>(h.above(mticks(100.0))));
 
 		std::fprintf(f, " }");
 	}
 
-	
+
 	static uint64_t mdiff(uint64_t a, uint64_t b) noexcept {
 		return (a == 0 || b == 0 || b < a) ? UINT64_MAX : b - a;
 	}
@@ -966,10 +1004,11 @@ struct metrics {
 
 			std::fprintf(f, "%s\n    { \"id\": %u, \"name\": ", i ? "," : "", i);
 			wstr(f, l.name);
-			std::fprintf(f, ", \"depth\": %u, \"clips\": %u, \"joints\": %u",
-				l.depth.load(std::memory_order_relaxed),
-				l.clips.load(std::memory_order_relaxed),
-				l.joints.load(std::memory_order_relaxed));
+			std::fprintf(f,
+						 ", \"depth\": %u, \"clips\": %u, \"joints\": %u",
+						 l.depth.load(std::memory_order_relaxed),
+						 l.clips.load(std::memory_order_relaxed),
+						 l.joints.load(std::memory_order_relaxed));
 			wmsopt(f, ", \"queued_ms\": ", dq);
 			wmsopt(f, ", \"wait_ms\": ", dw);
 			wmsopt(f, ", \"parse_ms\": ", dp);
@@ -985,7 +1024,7 @@ struct metrics {
 		wlsum(f, waits, nwait);
 		std::fprintf(f, ", \"job_ms\": ");
 		wlsum(f, jobs, njob);
-std::fprintf(f, ", \"visible_ms\": ");
+		std::fprintf(f, ", \"visible_ms\": ");
 		wlsum(f, viss, nvis);
 		std::fprintf(f, " },\n");
 	}
@@ -1000,10 +1039,11 @@ std::fprintf(f, ", \"visible_ms\": ");
 	}
 
 	static void wqhist(std::FILE* f, const mhist& h) noexcept {
-		std::fprintf(f, "{ \"p50\": %llu, \"p99\": %llu, \"max\": %llu }",
-			static_cast<unsigned long long>(h.pct(0.50)),
-			static_cast<unsigned long long>(h.pct(0.99)),
-			static_cast<unsigned long long>(h.hi));
+		std::fprintf(f,
+					 "{ \"p50\": %llu, \"p99\": %llu, \"max\": %llu }",
+					 static_cast<unsigned long long>(h.pct(0.50)),
+					 static_cast<unsigned long long>(h.pct(0.99)),
+					 static_cast<unsigned long long>(h.hi));
 	}
 
 	void wjobs(std::FILE* f) const noexcept {
@@ -1019,10 +1059,11 @@ std::fprintf(f, ", \"visible_ms\": ");
 
 		static mhist h;
 
-		std::fprintf(f, "  \"jobs\": {\n    \"enqueued\": { \"high\": %llu, \"low\": %llu }, \"full\": %llu,\n    \"run_ms\": { \"high\": ",
-			static_cast<unsigned long long>(enqh),
-			static_cast<unsigned long long>(enql),
-			static_cast<unsigned long long>(qfull));
+		std::fprintf(f,
+					 "  \"jobs\": {\n    \"enqueued\": { \"high\": %llu, \"low\": %llu }, \"full\": %llu,\n    \"run_ms\": { \"high\": ",
+					 static_cast<unsigned long long>(enqh),
+					 static_cast<unsigned long long>(enql),
+					 static_cast<unsigned long long>(qfull));
 
 		h.clear();
 		for (uint32_t i = 0; i < used; ++i)
@@ -1074,19 +1115,23 @@ std::fprintf(f, ", \"visible_ms\": ");
 		for (uint32_t i = 0; i < used; ++i) {
 			const mwslot& s = slots[i];
 			const uint64_t k = s.kind.load(std::memory_order_relaxed);
-			const char* ks = k < 4u ? mkindname[k] : mkindname[0];
+			const char* ks = k < sizeof(mkindname) / sizeof(mkindname[0]) ? mkindname[k] : mkindname[0];
 
-			std::fprintf(f, "%s\n      { \"slot\": %u, \"kind\": \"%s\", \"high\": %llu, \"low\": %llu",
-				i ? "," : "", i, ks,
-				static_cast<unsigned long long>(s.done[0].load(std::memory_order_relaxed)),
-				static_cast<unsigned long long>(s.done[1].load(std::memory_order_relaxed)));
+			std::fprintf(f,
+						 "%s\n      { \"slot\": %u, \"kind\": \"%s\", \"high\": %llu, \"low\": %llu",
+						 i ? "," : "",
+						 i,
+						 ks,
+						 static_cast<unsigned long long>(s.done[0].load(std::memory_order_relaxed)),
+						 static_cast<unsigned long long>(s.done[1].load(std::memory_order_relaxed)));
 			wms(f, ", \"busy_ms\": ", mms(s.busy.load(std::memory_order_relaxed)));
 			wms(f, ", \"helped_ms\": ", mms(s.helped.load(std::memory_order_relaxed)));
 			std::fprintf(f, ", \"helped_jobs\": %llu", static_cast<unsigned long long>(s.helpedjobs.load(std::memory_order_relaxed)));
 			wms(f, ", \"waited_ms\": ", mms(s.waited.load(std::memory_order_relaxed)));
-			std::fprintf(f, ", \"waits\": %llu, \"parks\": %llu",
-				static_cast<unsigned long long>(s.waits.load(std::memory_order_relaxed)),
-				static_cast<unsigned long long>(s.parks.load(std::memory_order_relaxed)));
+			std::fprintf(f,
+						 ", \"waits\": %llu, \"parks\": %llu",
+						 static_cast<unsigned long long>(s.waits.load(std::memory_order_relaxed)),
+						 static_cast<unsigned long long>(s.parks.load(std::memory_order_relaxed)));
 			wms(f, ", \"parked_ms\": ", mms(s.parked.load(std::memory_order_relaxed)));
 			std::fprintf(f, ", \"maxdepth\": %llu }", static_cast<unsigned long long>(s.maxdepth.load(std::memory_order_relaxed)));
 		}
@@ -1105,6 +1150,17 @@ std::fprintf(f, ", \"visible_ms\": ");
 
 	static double mmb(uint64_t b) noexcept {
 		return static_cast<double>(b) / (1024.0 * 1024.0);
+	}
+
+	void wsim(std::FILE* f) const noexcept {
+		std::fprintf(f,
+					 "  \"sim\": { \"ticks\": %llu, \"dropped\": %llu, \"tick_ms\": ",
+					 static_cast<unsigned long long>(simticks),
+					 static_cast<unsigned long long>(simdropped));
+		wjhist(f, simwork);
+		std::fprintf(f, ", \"late_ms\": ");
+		wjhist(f, simlate);
+		std::fprintf(f, " },\n");
 	}
 
 	void wgpu(std::FILE* f) const noexcept {
@@ -1133,23 +1189,32 @@ std::fprintf(f, ", \"visible_ms\": ");
 	}
 
 	void wjson(std::FILE* f) const noexcept {
-		std::fprintf(f, "{\n  \"schema\": 5,\n  \"build\": { \"config\": \"%s\", \"demo\": %d },\n  \"bench\": { \"mode\": \"%s\"",
-			RVIEW_CONFIG, mdemo, mbenchname[static_cast<uint32_t>(bmode)]);
+		std::fprintf(f,
+					 "{\n  \"schema\": 6,\n  \"build\": { \"config\": \"%s\", \"demo\": %d },\n  \"bench\": { \"mode\": \"%s\"",
+					 RVIEW_CONFIG,
+					 mdemo,
+					 mbenchname[static_cast<uint32_t>(bmode)]);
 		wnum(f, ", \"seconds\": ", bsecs);
 		std::fprintf(f, ", \"nocap\": %d },\n", bnc ? 1 : 0);
 		wtimeline(f);
 		wloads(f);
 		wjobs(f);
 		wgpu(f);
+		wsim(f);
 		wmem(f);
 		std::fprintf(f, "  \"frames\": {\n");
 
 		for (uint32_t p = 0; p < NPH; ++p) {
 			const pstat& s = ps[p];
-			
+
 			const unsigned long long q = s.frames ? static_cast<unsigned long long>((s.quietframes * 10000u + s.frames / 2u) / s.frames) : 0u;
 
-			std::fprintf(f, "    \"%s\": {\n      \"n\": %llu, \"quiet_pct\": %llu.%02llu,\n      \"work_ms\": ", mphasename[p], static_cast<unsigned long long>(s.frames), q / 100u, q % 100u);
+			std::fprintf(f,
+						 "    \"%s\": {\n      \"n\": %llu, \"quiet_pct\": %llu.%02llu,\n      \"work_ms\": ",
+						 mphasename[p],
+						 static_cast<unsigned long long>(s.frames),
+						 q / 100u,
+						 q % 100u);
 			whist(f, s.work, true, false);
 			std::fprintf(f, ",\n      \"interval_ms\": ");
 			whist(f, s.interval, true, true);
@@ -1166,7 +1231,7 @@ std::fprintf(f, ", \"visible_ms\": ");
 
 		std::fprintf(f, "  },\n  \"worst\": [");
 
-		
+
 		uint32_t ord[NWORST];
 
 		for (uint32_t i = 0; i < nworst; ++i) {
@@ -1188,12 +1253,17 @@ std::fprintf(f, ", \"visible_ms\": ");
 		for (uint32_t i = 0; i < nworst; ++i) {
 			const wrec& w = worst[ord[i]];
 
-			std::fprintf(f, "%s\n    { \"frame\": %llu, \"phase\": \"%s\", \"quiet\": %d", i ? "," : "", static_cast<unsigned long long>(w.frame), mphasename[static_cast<uint32_t>(w.phase)], w.quiet ? 1 : 0);
+			std::fprintf(f,
+						 "%s\n    { \"frame\": %llu, \"phase\": \"%s\", \"quiet\": %d",
+						 i ? "," : "",
+						 static_cast<unsigned long long>(w.frame),
+						 mphasename[static_cast<uint32_t>(w.phase)],
+						 w.quiet ? 1 : 0);
 			wms(f, ", \"work_ms\": ", mms(w.work));
 			wms(f, ", \"interval_ms\": ", mms(w.interval));
 			std::fprintf(f, ", \"stages_ms\": {");
 
-			
+
 			bool any = false;
 
 			for (uint32_t k = 0; k < NST; ++k) {
@@ -1213,7 +1283,7 @@ std::fprintf(f, ", \"visible_ms\": ");
 		std::fprintf(f, "%s", nworst ? "\n  ]\n}\n" : "]\n}\n");
 	}
 
-	
+
 	void wcsv(std::FILE* f) const noexcept {
 		std::fprintf(f, "frame,phase,work_ms,interval_ms\n");
 
@@ -1233,7 +1303,7 @@ inline constinit metrics gm;
 inline double mms(uint64_t t) noexcept {
 	if (gm.freq == 0) {
 		const uint64_t f = SDL_GetPerformanceFrequency();
-		gm.freq = f ? f : 1; 
+		gm.freq = f ? f : 1;
 	}
 
 	return static_cast<double>(t) * 1000.0 / static_cast<double>(gm.freq);
@@ -1260,25 +1330,37 @@ struct metrics {
 	void fend(bool) noexcept {}
 	void gpu(uint64_t) noexcept {}
 	void vmem(uint64_t, uint64_t) noexcept {}
+	void stick(uint64_t, uint64_t) noexcept {}
+	void sdrop(uint64_t) noexcept {}
 	void report() noexcept {}
 	void mark(mmark) noexcept {}
-	uint32_t lnew(const char*) noexcept { return 0xFFFFFFFFu; }
+	uint32_t lnew(const char*) noexcept {
+		return 0xFFFFFFFFu;
+	}
 	void lstep(mstep) noexcept {}
 	void linfo(uint32_t, uint32_t) noexcept {}
 	void lspawn(uint32_t) noexcept {}
 	void wkind(uint32_t) noexcept {}
 	void jenq(bool) noexcept {}
 	void jrel(bool) noexcept {}
-	uint64_t jbegin() noexcept { return 0; }
+	uint64_t jbegin() noexcept {
+		return 0;
+	}
 	void jend(uint64_t, bool) noexcept {}
-	uint64_t wjbegin() noexcept { return 0; }
+	uint64_t wjbegin() noexcept {
+		return 0;
+	}
 	void wjend(uint64_t) noexcept {}
 	void jwoke(uint64_t, bool, bool) noexcept {}
 	void janim(uint64_t, uint64_t) noexcept {}
 	void jsample(uint32_t, uint32_t, uint32_t, uint32_t, uint64_t) noexcept {}
 	void bargs(int, char**) noexcept {}
-	bool bnocap() const noexcept { return false; }
-	bool bquit() const noexcept { return false; }
+	bool bnocap() const noexcept {
+		return false;
+	}
+	bool bquit() const noexcept {
+		return false;
+	}
 };
 
 inline constinit metrics gm;
@@ -1286,8 +1368,12 @@ inline constinit metrics gm;
 #endif
 
 struct mscope {
-	mscope() noexcept { gm.fbegin(); }
-	~mscope() noexcept { gm.fclose(); }
+	mscope() noexcept {
+		gm.fbegin();
+	}
+	~mscope() noexcept {
+		gm.fclose();
+	}
 };
 
 struct mloadscope {
@@ -1295,7 +1381,9 @@ struct mloadscope {
 	uint32_t id;
 	uint32_t prev;
 	mloadscope(uint32_t i) noexcept : id(i), prev(gm.lenter(i)) {}
-	~mloadscope() noexcept { gm.lleave(id, prev); }
+	~mloadscope() noexcept {
+		gm.lleave(id, prev);
+	}
 #else
 	mloadscope(uint32_t) noexcept {}
 	~mloadscope() noexcept {}
