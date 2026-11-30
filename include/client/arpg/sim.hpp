@@ -10,7 +10,7 @@
 
 namespace arpg {
 
-	inline constexpr uint32_t HZ = 120;
+	inline constexpr uint32_t HZ_STATIC = 120;
 	inline constexpr float DT = 1.0f / 120.0f;
 	inline constexpr uint32_t NENEMY = 64;
 	inline constexpr uint32_t NPROJ = 256;
@@ -715,7 +715,7 @@ namespace arpg {
 
 
 struct arpgsim {
-	static constexpr uint32_t hz = arpg::HZ;
+	static constexpr uint32_t hz = arpg::HZ_STATIC;
 	using cmd = arpg::cmd;
 	using snap = arpg::snap;
 

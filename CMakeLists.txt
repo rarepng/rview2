@@ -98,10 +98,11 @@ set(CMAKE_MAP_IMPORTED_CONFIG_CLANGED Debug Release "")
 set(CMAKE_MAP_IMPORTED_CONFIG_MERMAID Debug Release "")
 
 # brute force &#@! it we ball
-if(NOT ANDROID)
-string(APPEND CMAKE_SHARED_LINKER_FLAGS " -static")
-string(APPEND CMAKE_EXE_LINKER_FLAGS " -static")
-endif()
+# if(NOT ANDROID)
+# string(APPEND CMAKE_SHARED_LINKER_FLAGS " -static")
+# string(APPEND CMAKE_EXE_LINKER_FLAGS " -static")
+# endif()
+# nvm we dont ball :c
 
 set(submodules_path
         ${PROJECT_SOURCE_DIR}/sub
@@ -302,6 +303,8 @@ CPMAddPackage(
         "BUILD_SHARED_LIBS OFF"
         "SDL3IMAGE_SAMPLES OFF"
         "SDL3IMAGE_TESTS OFF"
+        "SDLIMAGE_AVIF OFF"
+        "SDLIMAGE_TIF OFF"
 )
 
 CPMAddPackage(
@@ -644,7 +647,7 @@ target_compile_options(rview2_engine PUBLIC
     # way too slow
     # "$<$<CONFIG:Release>:-mstackrealign>"
     "$<$<CONFIG:clanged>:-std=c++26;-fmodules;-fcxx-modules;-fno-implicit-modules;-fno-implicit-module-maps;-Wno-module-import-in-extern-c>"
-    "$<$<CONFIG:mermaid>:-g;-fdump-lang-class>"
+    # "$<$<CONFIG:mermaid>:-g;-fdump-lang-class>"
 
     # temporary
     "$<$<CONFIG:Debug>:-Wno-unused-parameter>"
@@ -721,7 +724,7 @@ function(add_shader)
         COMMAND slangc
             -entry ${ARG_ENTRY}
             -stage ${ARG_STAGE}
-            -profile sm_6_10 # cba
+            -profile sm_6_6 # cba
             ${SLANG_COMMON_FLAGS}
             "${SHADER_SOURCE}"
             -o "${SPV_OUTPUT}"

@@ -320,7 +320,7 @@ namespace {
 					ImGui::TextUnformatted("sold out");
 
 				const uint32_t vp = tun.vper ? tun.vper : 1u;
-				const uint32_t sec = (vp - s.wtick % vp) / arpg::HZ;
+				const uint32_t sec = (vp - s.wtick % vp) / arpg::HZ_STATIC;
 				ImGui::Text("new stock in %u s", static_cast<unsigned>(sec));
 			}
 		}
