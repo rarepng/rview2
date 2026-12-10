@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
+#include <atomic>
 
 
 
@@ -202,22 +203,24 @@ namespace arpg {
 		std::array<uint32_t, 3> vrarw;
 		uint32_t vresw;
 		int32_t rescap;
+		uint32_t hz;
+		int32_t pasp;
+		int32_t easp;
+		int32_t projmul;
+		uint32_t rcatch;
+		uint32_t rmin;
 	};
-
 	static_assert(sizeof(tkind) == 32 && sizeof(tpoint) == 20 && sizeof(tenc) == 1284, "tuning rows: 4-byte fields only");
 	static_assert(sizeof(tattack) == 48 && sizeof(taffix) == 12 && sizeof(thkind) == 32 && sizeof(tnode) == 32, "tuning rows: 4-byte fields only");
-	static_assert(sizeof(tuning) == 7440 && sizeof(tuning) % 8 == 0, "tuning: 4-byte fields only, hashed in 8-byte words");
-
-
-
-
+	static_assert(sizeof(tuning) == 7464 && sizeof(tuning) % 8 == 0, "tuning: 4-byte fields only, hashed in 8-byte words");
 #define ARPG_TSCALAR(F, I, U)                                                                                                                        \
 	F(hubw)                                                                                                                                          \
 	F(hubd)                                                                                                                                          \
 	F(hubx)                                                                                                                                          \
 	F(hubz) F(insw) F(insd) F(insx) F(insz) I(plife) F(pspeed) F(pradius) F(parrive) F(shotcd) F(shotspeed) F(shotttl) F(shotradius) I(shotdmg)      \
 		U(shotn) F(spreadc) F(spreads) F(conecd) F(conerange) F(conecos) I(conedmg) F(preach) F(freach) F(deadt) U(sanddev) I(racost) I(rdcost)      \
-			U(rdouble) U(raccel) U(rstep) U(rdrain) I(stlife) I(stdmg) I(wpenv) I(wdownv) I(wishx) U(vper) U(nstock) U(vdev) U(vresw) I(rescap)
+		U(rdouble) U(raccel) U(rstep) U(rdrain) I(stlife) I(stdmg) I(wpenv) I(wdownv) I(wishx) U(vper) U(nstock) U(vdev) U(vresw) I(rescap) U(hz) 	 \
+		I(pasp) I(easp) I(projmul) U(rcatch) U(rmin)
 #define ARPG_TKIND(F, I, U) I(life) F(radius) F(speed) I(xp) I(sand) F(gearp) U(flags) I(x)
 #define ARPG_TPOINT(F, I, U) U(kind) F(x) F(z) F(delay) F(respawn)
 #define ARPG_TATTACK(F, I, U) F(aggro) F(range) F(windup) F(strike) F(recover) F(arc) F(pspeed) F(pttl) F(pradius) I(dmg) U(elem)
@@ -450,7 +453,7 @@ namespace arpg {
 		uint32_t hold;
 		uint32_t drain;
 		uint32_t ulow;
-		uint32_t lpad;
+		uint32_t rfrac;
 		uint32_t rewinds, crossings, pdeaths;
 		uint8_t booted;
 		uint8_t tunebad;
@@ -472,9 +475,15 @@ namespace arpg {
 		uint32_t gver;
 		uint8_t nolerp;
 		uint8_t pad[3];
+		std::array<float, NSPAWN> sx, sz;
+		uint64_t salive;
+		uint64_t undied;
+		float ax, az;
+		uint8_t ssteps;
+		uint8_t stopedge;
+		uint8_t vpad[6];
 	};
-
-	static_assert(sizeof(view) == 2576, "view");
+	static_assert(sizeof(view) == 3120, "view");
 
 
 	struct stats {
@@ -535,9 +544,14 @@ namespace arpg {
 		tbuild build;
 		stats st;
 		tstat ps;
+		std::array<uint8_t, NENEMY> esid;
+		uint64_t undied;
+		float anchor_x, anchor_z;
+		uint8_t scrub_steps;
+		uint8_t stop_edge;
+		uint8_t pad2[6];
 	};
-
-	static_assert(sizeof(snap) == 78032, "snap");
+	static_assert(sizeof(snap) == 78120, "snap");
 
 	inline constexpr uint64_t HBASIS = 14695981039346656037ull;
 	inline constexpr uint64_t HMUL = 0x9E3779B97F4A7C15ull;
@@ -718,8 +732,12 @@ struct arpgsim {
 	static constexpr uint32_t hz = arpg::HZ;
 	using cmd = arpg::cmd;
 	using snap = arpg::snap;
-
-
+	struct LiveTuneBox {
+		std::atomic<uint32_t> pending{0}; // 0 = idle, 1 = main writing, 2 = ready for sim
+		arpg::tuning next{};
+	};
+	static bool validate(const arpg::tuning& t) noexcept;
+	bool push_tuning(const arpg::tuning& t) noexcept;
 	bool init(const arpg::tuning& t, uint32_t f) noexcept;
 
 	void tick(const cmd* c, uint32_t n, uint64_t) noexcept;
@@ -795,7 +813,7 @@ struct arpgsim {
 	arpg::tuning tun{};
 	uint64_t tunh = 0;
 	uint32_t flags = 0;
-	uint32_t pad = 0;
+	float dt = arpg::DT;
 	arpg::trec live{};
 	arpg::tevt evt{};
 	arpg::ledger led{};
@@ -805,4 +823,5 @@ struct arpgsim {
 	std::array<arpg::trec, arpg::NHIST> hist{};
 	std::array<arpg::tundo, arpg::NUNDO> undo{};
 	std::array<uint64_t, arpg::NHIST> hhash{};
+	LiveTuneBox live_tune{};
 };

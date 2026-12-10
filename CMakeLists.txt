@@ -513,6 +513,9 @@ if(NOT ANDROID)
     add_executable(arpg
         "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/game.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/draw.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/view3d.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/debug_ui.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/audio.cpp"
     )
     target_compile_definitions(arpg PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(arpg PRIVATE arpgsim rview2_engine rview2_main)

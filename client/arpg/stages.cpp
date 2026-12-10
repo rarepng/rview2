@@ -10,7 +10,7 @@ void arpgsim::player() noexcept {
 
 	if (live.pl.dstate != DALIVE) {
 		if (live.pl.dstate == DGONE) {
-			live.pl.deadt -= DT;
+			live.pl.deadt -= dt;
 
 			if (live.pl.deadt <= 0.0f) {
 				live.pl.deadt = 0.0f;
@@ -32,7 +32,7 @@ void arpgsim::player() noexcept {
 		const float dx = p.tx - p.x;
 		const float dz = p.tz - p.z;
 		const float d2 = dx * dx + dz * dz;
-		const float step = tun.pspeed * DT * asp;
+		const float step = tun.pspeed * dt * asp;
 		const float lim = step > tun.parrive ? step : tun.parrive;
 		if (d2 <= lim * lim) {
 			p.x = p.tx;
@@ -60,7 +60,7 @@ void arpgsim::player() noexcept {
 		p.fz = az * inv;
 	}
 
-	p.cdp -= DT * asp;
+	p.cdp -= dt * asp;
 	if ((led.in.held & HPRIMARY) && p.cdp <= 0.0f) {
 		fire();
 		p.cdp += tun.shotcd;
@@ -68,7 +68,7 @@ void arpgsim::player() noexcept {
 	if (p.cdp < 0.0f)
 		p.cdp = 0.0f;
 
-	p.cdc -= DT * asp;
+	p.cdc -= dt * asp;
 	if (p.cdc < 0.0f)
 		p.cdc = 0.0f;
 	if ((led.in.pressed & HCONE) && p.cdc <= 0.0f) {
@@ -94,6 +94,7 @@ void arpgsim::fire() noexcept {
 	}
 
 	const float off = tun.pradius + tun.shotradius;
+	const float pm = static_cast<float>(tun.projmul) * 0.01f;
 	for (uint32_t i = 0; i < tun.shotn; ++i) {
 		if (live.cnt.npr == NPROJ) [[unlikely]] {
 			slow(st.full[FPROJ], 16 + FPROJ, "the projectile table is full: a shot was dropped");
@@ -102,8 +103,8 @@ void arpgsim::fire() noexcept {
 		const uint32_t q = live.cnt.npr++;
 		pr.x[q] = p.x + dx * off;
 		pr.z[q] = p.z + dz * off;
-		pr.vx[q] = dx * tun.shotspeed;
-		pr.vz[q] = dz * tun.shotspeed;
+		pr.vx[q] = dx * tun.shotspeed * pm;
+		pr.vz[q] = dz * tun.shotspeed * pm;
 		pr.ttl[q] = tun.shotttl;
 		pr.dmg[q] = smore(tun.shotdmg, 1, ps.dmg);
 		pr.elem[q] = static_cast<uint8_t>(ps.welem);
@@ -157,9 +158,9 @@ void arpgsim::proj() noexcept {
 
 	const ext a = areaof(tun, live.world.scene);
 	for (uint32_t q = live.cnt.npr; q-- > 0;) {
-		pr.x[q] += pr.vx[q] * DT;
-		pr.z[q] += pr.vz[q] * DT;
-		pr.ttl[q] -= DT;
+		pr.x[q] += pr.vx[q] * dt;
+		pr.z[q] += pr.vz[q] * dt;
+		pr.ttl[q] -= dt;
 		if (pr.ttl[q] <= 0.0f || pr.x[q] < -a.w || pr.x[q] > a.w || pr.z[q] < -a.d || pr.z[q] > a.d)
 			pdel(q);
 	}
@@ -273,7 +274,7 @@ void arpgsim::spawns() noexcept {
 
 	for (uint32_t i = 0; i < live.cnt.nsp; ++i) {
 		if (live.sp.state[i] == SPPEND) {
-			live.sp.timer[i] -= DT;
+			live.sp.timer[i] -= dt;
 			if (live.sp.timer[i] <= 0.0f) {
 				if (live.cnt.nen == NENEMY) [[unlikely]]
 					slow(st.full[FENEMY], 16 + FENEMY, "the enemy table is full: a spawn waits");
@@ -281,7 +282,7 @@ void arpgsim::spawns() noexcept {
 					spawn(i);
 			}
 		} else if (live.sp.state[i] == SPDEAD && ec.pt[i].respawn > 0.0f) {
-			live.sp.timer[i] -= DT;
+			live.sp.timer[i] -= dt;
 			if (live.sp.timer[i] <= 0.0f) {
 				live.sp.state[i] = SPPEND;
 				live.sp.timer[i] = 0.0f;

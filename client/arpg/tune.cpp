@@ -120,8 +120,10 @@ namespace {
 			auto& row = t;
 			ARPG_TSCALAR(TKF, TKI, TKU)
 		} else if (n == 2) {
-			if (part[0] == "rarw")
-				return index(part[1], 3, i) ? getu(v, t.rarw[i]) : "index out of range";
+			if (part[0] == "vprice")
+				return index(part[1], 3, i) ? geti(v, t.vprice[i]) : "index out of range";
+			if (part[0] == "vrarw")
+				return index(part[1], 3, i) ? getu(v, t.vrarw[i]) : "index out of range";
 
 			if (part[0] == "bmask")
 				return index(part[1], 3, i) ? getu(v, t.bmask[i]) : "index out of range";
@@ -169,6 +171,15 @@ namespace {
 				const std::string_view f = part[2];
 				auto& row = t.hk[i];
 				ARPG_THKIND(TKF, TKI, TKU)
+				return "unknown key";
+			}
+
+			if (part[0] == "node") {
+				if (!index(part[1], arpg::NNODE, i))
+					return "index out of range";
+				const std::string_view f = part[2];
+				auto& row = t.node[i];
+				ARPG_TNODE(TKF, TKI, TKU)
 				return "unknown key";
 			}
 
@@ -346,6 +357,20 @@ bool arpg::tsave(const char* path, const tuning& t) noexcept {
 			std::snprintf(key, sizeof(key), "eres.%u.%u", static_cast<unsigned>(k), static_cast<unsigned>(j));
 			puti(key, t.eres[k][j]);
 		}
+	}
+
+	for (uint32_t i = 0; i < arpg::NNODE; ++i) {
+		std::snprintf(prefix, sizeof(prefix), "node.%u.", static_cast<unsigned>(i));
+		const auto& row = t.node[i];
+		ARPG_TNODE(TSF, TSI, TSU)
+	}
+	for (uint32_t i = 0; i < 3; ++i) {
+		std::snprintf(key, sizeof(key), "vprice.%u", static_cast<unsigned>(i));
+		puti(key, t.vprice[i]);
+	}
+	for (uint32_t i = 0; i < 3; ++i) {
+		std::snprintf(key, sizeof(key), "vrarw.%u", static_cast<unsigned>(i));
+		putu(key, t.vrarw[i]);
 	}
 
 	for (uint32_t e = 0; e < arpg::NENC; ++e) {
