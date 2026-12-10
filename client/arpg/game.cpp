@@ -1,4 +1,7 @@
 #include <client/arpg/game.hpp>
+#include <client/arpg/view3d.hpp>
+#include <client/arpg/debug_ui.hpp>
+#include <client/arpg/audio.hpp>
 #include <client/hooks.hpp>
 #include <sim/simrt.hpp>
 #include <SDL3/SDL_filesystem.h>
@@ -28,12 +31,12 @@ namespace {
 	constexpr SDL_Keycode kbag = SDLK_I;
 	constexpr SDL_Keycode kshop = SDLK_V;
 	constexpr SDL_Keycode kquit = SDLK_ESCAPE;
+	constexpr SDL_Keycode kdebug = SDLK_F1;
 
 	constexpr uint8_t encdummy = 0;
 	constexpr uint8_t encwave = 2;
 	constexpr uint8_t encdog = 3;
 	constexpr uint8_t encdef = encwave;
-	constexpr float camppm = 24.0f;
 
 
 	arpgsim gsim;
@@ -67,8 +70,13 @@ namespace {
 
 	const simsnap<arpgsim>* gsnap = nullptr;
 	float galpha = 1.0f;
-	arpgui::cam gcam{};
 	arpgui::shown gshown{};
+	arpgui::DebugUiState gdebug{};
+	arpg3d::ViewConfig gviewcfg{};
+	uint64_t glastTick = UINT64_MAX;
+	uint64_t glastFrameNs = 0;
+	uint8_t gprevScrub = arpg::SCOFF;
+	float greleaseRamp = 0.0f;
 
 	bool pushcmd(arpg::cmd& c) noexcept {
 		c.seq = gseq++;
@@ -81,6 +89,34 @@ namespace {
 		gsnap = nullptr;
 	}
 
+	bool restartsim(const arpg::tuning& next_tun) noexcept {
+		if (!arpgsim::validate(next_tun))
+			return false;
+		if (gstarted && !gstopped)
+			stopsim();
+		gsimrt.reset();
+		if (gsimrt.paused.load(std::memory_order_relaxed))
+			gsimrt.step_ticks.store(1u, std::memory_order_relaxed);
+		gtun = next_tun;
+		gok = gsim.init(gtun, 0);
+		ghasin = false;
+		glast = {};
+		gseq = 0;
+		gportal = false;
+		gclose = false;
+		gaccept = false;
+		gstarted = false;
+		gstopped = false;
+		gsnap = nullptr;
+		glastTick = UINT64_MAX;
+		gprevScrub = arpg::SCOFF;
+		greleaseRamp = 0.0f;
+		gsimrt.timescale.store(gdebug.user_timescale, std::memory_order_relaxed);
+		if (gok)
+			gdebug.sync_boot(gtun);
+		return gok;
+	}
+
 }
 
 void client::boot(rvkbucket& mvkobjs) {
@@ -91,9 +127,15 @@ void client::boot(rvkbucket& mvkobjs) {
 	if (SDL_GetPathInfo("arpg.json", nullptr))
 		tuned = arpg::tload("arpg.json", gtun);
 	gok = tuned && gsim.init(gtun, 0);
+	gdebug.init(gtun);
 
-	if (!gok)
+	if (gok){
+    	arpg3d::boot(mvkobjs);
+		arpgaudio::boot();
+	}
+	else{
 		SDL_Log("arpg: sim init failed, stopping here");
+	}
 }
 
 void client::event(rvkbucket& mvkobjs, const SDL_Event& e) {
@@ -153,6 +195,10 @@ void client::event(rvkbucket& mvkobjs, const SDL_Event& e) {
 
 				case kquit:
 					mvkobjs.mshutdown = true;
+					break;
+
+				case kdebug:
+					gdebug.open = !gdebug.open;
 					break;
 
 				default:
@@ -217,6 +263,7 @@ void client::frame(rvkbucket& mvkobjs) {
 		simcfg c{};
 		c.record = "arpg.rvj";
 		c.journalcap = 1u << 21;
+		c.hz = gtun.hz;
 
 		arpg::cmd cmd{};
 		cmd.kind = static_cast<uint8_t>(arpg::ckind::boot);
@@ -242,21 +289,48 @@ void client::frame(rvkbucket& mvkobjs) {
 		return;
 	}
 
+	const uint64_t nowNs = SDL_GetTicksNS();
+	const float frameDt = (glastFrameNs != 0 && nowNs > glastFrameNs)
+		? static_cast<float>(nowNs - glastFrameNs) * 1e-9f
+		: (1.0f / 60.0f);
+	glastFrameNs = nowNs;
+
 	const auto& s = gsnap->s;
+	const bool newTick = (gsnap->tick != glastTick);
+	glastTick = gsnap->tick;
+
+	// Effect 1: Time-Resume Snap (main-thread simrt timescale ramp)
+	if (gprevScrub != arpg::SCOFF && s.scrub == arpg::SCOFF) {
+		greleaseRamp = gviewcfg.releaseRampSec;
+	}
+	gprevScrub = s.scrub;
+
+	if (greleaseRamp > 0.0f) {
+		if (s.scrub != arpg::SCOFF || gsimrt.paused.load(std::memory_order_relaxed)) {
+			greleaseRamp = 0.0f;
+			gsimrt.timescale.store(gdebug.user_timescale, std::memory_order_relaxed);
+		} else {
+			greleaseRamp -= frameDt;
+			if (greleaseRamp <= 0.0f || gviewcfg.releaseRampSec <= 1e-4f) {
+				greleaseRamp = 0.0f;
+				gsimrt.timescale.store(gdebug.user_timescale, std::memory_order_relaxed);
+			} else {
+				const float u = 1.0f - (greleaseRamp / gviewcfg.releaseRampSec);
+				const float ts = arpgui::lerp(gviewcfg.releaseSlowMoScale, gdebug.user_timescale, u);
+				gsimrt.timescale.store(ts, std::memory_order_relaxed);
+			}
+		}
+	}
+
 	galpha = s.nolerp ? 1.0f : static_cast<float>(gsimrt.alpha(gsnap->tick));
+	arpg3d::sync(mvkobjs, s, galpha, gtun, gviewcfg, newTick, frameDt);
+	arpgaudio::update(s, gtun, newTick);
 
-	const ImVec2 dsz = ImGui::GetIO().DisplaySize;
-	gcam.ppm = camppm;
-	gcam.cx = dsz.x * 0.5f;
-	gcam.cy = dsz.y * 0.5f;
-	gcam.px = arpgui::lerp(s.p0x, s.p1x, galpha);
-	gcam.pz = arpgui::lerp(s.p0z, s.p1z, galpha);
-
-	float mx = 0.0f;
-	float my = 0.0f;
+	float mx = 0.0f, my = 0.0f;
 	SDL_GetMouseState(&mx, &my);
-	const int16_t cmx = arpg::tocm(arpgui::towx(gcam, mx));
-	const int16_t cmz = arpg::tocm(arpgui::towz(gcam, my));
+	const glm::vec2 groundPt = arpg3d::screen_to_ground(mx, my);
+	const int16_t cmx = arpg::tocm(groundPt.x);
+	const int16_t cmz = arpg::tocm(groundPt.y);
 
 	uint8_t held = 0;
 
@@ -315,15 +389,22 @@ void client::frame(rvkbucket& mvkobjs) {
 
 void client::ui(rvkbucket&, VkCommandBuffer) {
 	if (gsnap) {
-		arpgui::draw(gsnap->s, galpha, gtun, gcam);
+		arpgui::draw(gsnap->s, galpha, gtun,gviewcfg);
 
 
 		arpgui::asks a{};
 		arpgui::panels(gsnap->s, gtun, gshown, a);
+		// different from normal debug ui this is for cheating :)
+		if (arpgui::debug_ui(gdebug, gsim, gsimrt, gtun, gviewcfg)) {
+			if (restartsim(gdebug.edit))
+				std::snprintf(gdebug.status, sizeof(gdebug.status), "Restarted at %u Hz", static_cast<unsigned>(gtun.hz));
+			else
+				std::snprintf(gdebug.status, sizeof(gdebug.status), "Restart failed");
+		}
 		for (uint32_t i = 0; i < a.n; ++i)
 			pushcmd(a.c[i]);
 	}
-
+	// only stats
 	if (ImGui::Begin("arpg debug")) {
 		ImGui::Text("started %d  ok %d", gstarted ? 1 : 0, gok ? 1 : 0);
 
@@ -366,6 +447,9 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 }
 
 void client::quit(rvkbucket&) {
-	if (gstarted && !gstopped)
+	if (gstarted && !gstopped){
 		stopsim();
+		arpgaudio::quit();
+		arpg3d::quit();
+	}
 }

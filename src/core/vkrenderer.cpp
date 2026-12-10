@@ -711,7 +711,7 @@ void vkrenderer::update_dynamic_instances(rvkbucket& mvkobjs, uint32_t read_fram
 	vmaMapMemory(mvkobjs.alloc, g_morphWeightBuffers[rview::core::currentFrame].alloc, &weightData);
 	float* mappedWeights = static_cast<float*>(weightData);
 
-	g_scene.tints[0] = 0xFF0000FFu; // dbg
+	// g_scene.tints[0] = 0xFF0000FFu; // dbg
 	for (uint32_t i = 0; i < safe_instances; ++i) {
 		if (!model_manager::g_registry.is_visible[i] || g_scene.modelIDs[i] == 0xFFFFFFFF) {
 			gpuEntities[i].modelID = 0xFFFFFFFF;
@@ -2090,6 +2090,8 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 		g_kill_queue.clear();
 	}
+	
+	client::frame(mvkobjs);
 
 	gm.stage(mstage::statechg);
 	rview::core::global_frame_counter.fetch_add(1, std::memory_order_relaxed);
@@ -2291,7 +2293,6 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	gm.stage(mstage::assetsync);
 	sync_assets_to_gpu(c, mvkobjs);
 	gm.stage(mstage::record);
-	client::frame(mvkobjs);
 
 	{
 		void* data;

@@ -8,9 +8,9 @@ void arpgsim::hazards() noexcept {
 	ZoneScopedN("arpghaz");
 	const tplayer& p = live.pl;
 	thaz& hz = live.haz;
-
+	const float easp = static_cast<float>(100 + tun.easp) * 0.01f;
 	for (uint32_t h = live.cnt.nhz; h-- > 0;) {
-		hz.timer[h] -= DT;
+		hz.timer[h] -= dt * easp;
 		if (hz.timer[h] > 0.0f)
 			continue;
 

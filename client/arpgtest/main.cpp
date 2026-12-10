@@ -1043,7 +1043,7 @@ int main(int argc, char** argv) {
 				pushcmd(cl, seq);
 			}
 		}
-
+		cfg.hz = t.hz;
 		if (!gsimrt.start(gsim, cfg)) {
 			std::printf("arpgtest: start failed\n"); // simrt logged why {probably}
 			code = 2;

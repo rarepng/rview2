@@ -1,46 +1,13 @@
 #include <client/arpg/game.hpp>
+#include <client/arpg/view3d.hpp>
+#include <glm/glm.hpp>
 #include <imgui.h>
 #include <cmath>
 #include <cstdio>
 
-
-
-
 namespace {
 
-	float maxf(float a, float b) noexcept {
-		return a > b ? a : b;
-	}
-
-	ImU32 rarcol(uint8_t rar) noexcept {
-		switch (rar) {
-			case arpg::RNORMAL:
-				return IM_COL32(200, 200, 200, 255);
-			case arpg::RMAGIC:
-				return IM_COL32(90, 140, 255, 255);
-			case arpg::RRARE:
-				return IM_COL32(255, 220, 60, 255);
-			default:
-				return IM_COL32(200, 200, 200, 255);
-		}
-	}
-
-	ImU32 encol(uint8_t kind) noexcept {
-		switch (kind) {
-			case 0:
-				return IM_COL32(130, 130, 130, 255);
-			case 1:
-				return IM_COL32(200, 60, 60, 255);
-			case 2:
-				return IM_COL32(160, 80, 200, 255);
-			case 3:
-				return IM_COL32(130, 20, 20, 255);
-			case 4:
-				return IM_COL32(230, 140, 40, 255);
-			default:
-				return IM_COL32(255, 0, 255, 255);
-		}
-	}
+	constexpr float kPi = 3.14159265358979323846f;
 
 	ImU32 elemcol(uint8_t elem, uint8_t alpha) noexcept {
 		switch (elem) {
@@ -55,10 +22,6 @@ namespace {
 			default:
 				return IM_COL32(200, 200, 200, alpha);
 		}
-	}
-
-	ImVec2 tosp(const arpgui::cam& c, float x, float z) noexcept {
-		return ImVec2(arpgui::tosx(c, x), arpgui::tosy(c, z));
 	}
 
 	const char* stopwhy(uint8_t stop) noexcept {
@@ -76,47 +39,61 @@ namespace {
 		}
 	}
 
-	void drawarea(ImDrawList* dl, const arpg::snap& s, const arpg::tuning& tun, const arpgui::cam& c) noexcept {
-		const arpg::ext ex = arpg::areaof(tun, s.scene);
-		const ImVec2 tl(arpgui::tosx(c, -ex.w), arpgui::tosy(c, ex.d));
-		const ImVec2 br(arpgui::tosx(c, ex.w), arpgui::tosy(c, -ex.d));
-		dl->AddRect(tl, br, IM_COL32(90, 90, 90, 255), 0.0f, 0, 1.0f);
+	// Project world (x, y, z) into ImGui DisplaySize coordinates.
+	// Adjusts for HiDPI in case view3d's world_to_screen uses framebuffer extent.
+	bool proj3d(float x, float y, float z, ImVec2& out) noexcept {
+		if (!arpg3d::world_to_screen(glm::vec3(x, y, z), out))
+			return false;
+		const ImVec2 scale = ImGui::GetIO().DisplayFramebufferScale;
+		if (scale.x > 0.0f)
+			out.x /= scale.x;
+		if (scale.y > 0.0f)
+			out.y /= scale.y;
+		return true;
 	}
 
-	void drawground(ImDrawList* dl, const arpg::snap& s, const arpgui::cam& c) noexcept {
-		if (s.scene != arpg::SINST)
-			return;
+	// Subdivided line on the ground plane so long edges still render cleanly near the camera near-plane
+	void draw_ground_edge(ImDrawList* dl, float x0, float z0, float x1, float z1, ImU32 col) noexcept {
+		constexpr int kSegs = 16;
+		ImVec2 prev{};
+		bool hasPrev = false;
 
-		for (uint32_t i = 0; i < arpg::NGROUND; ++i) {
-			const uint8_t k = s.ground.gkind[i];
-			if (k == arpg::GEMPTY)
-				continue;
-
-			const float sx = arpgui::tosx(c, s.ground.gx[i]);
-			const float sy = arpgui::tosy(c, s.ground.gz[i]);
-
-			if (k == arpg::GSAND) {
-				dl->AddRectFilled(ImVec2(sx - 3.0f, sy - 3.0f), ImVec2(sx + 3.0f, sy + 3.0f), IM_COL32(230, 190, 60, 255));
-			} else if (k == arpg::GGEAR) {
-				const ImVec2 a(sx - 4.0f, sy - 4.0f);
-				const ImVec2 b(sx + 4.0f, sy + 4.0f);
-				dl->AddRectFilled(a, b, rarcol(s.ground.grar[i]));
-				dl->AddRect(a, b, IM_COL32(20, 20, 20, 255), 0.0f, 0, 1.0f);
+		for (int i = 0; i <= kSegs; ++i) {
+			const float u = static_cast<float>(i) / static_cast<float>(kSegs);
+			ImVec2 cur{};
+			if (proj3d(arpgui::lerp(x0, x1, u), 0.02f, arpgui::lerp(z0, z1, u), cur)) {
+				if (hasPrev)
+					dl->AddLine(prev, cur, col, 1.5f);
+				prev = cur;
+				hasPrev = true;
+			} else {
+				hasPrev = false;
 			}
 		}
 	}
 
-	void drawhaz(ImDrawList* dl, const arpg::snap& s, const arpgui::cam& c) noexcept {
+	void drawarea(ImDrawList* dl, const arpg::snap& s, const arpg::tuning& tun) noexcept {
+		const arpg::ext ex = arpg::areaof(tun, s.scene);
+		const ImU32 col = IM_COL32(110, 110, 110, 200);
+		draw_ground_edge(dl, -ex.w, -ex.d, ex.w, -ex.d, col);
+		draw_ground_edge(dl, ex.w, -ex.d, ex.w, ex.d, col);
+		draw_ground_edge(dl, ex.w, ex.d, -ex.w, ex.d, col);
+		draw_ground_edge(dl, -ex.w, ex.d, -ex.w, -ex.d, col);
+	}
+
+	void drawhaz(ImDrawList* dl, const arpg::snap& s) noexcept {
 		if (s.scene != arpg::SINST)
 			return;
 
 		const uint32_t n = s.nhz < arpg::NHAZ ? s.nhz : arpg::NHAZ;
+		constexpr float hy = 0.03f; // slightly above floor mesh
 
 		for (uint32_t h = 0; h < n; ++h) {
 			const float p = arpg::clampf(s.hprog[h], 0.0f, 1.0f);
-			const uint8_t alpha = static_cast<uint8_t>(40.0f + 150.0f * p);
+			const uint8_t alpha = static_cast<uint8_t>(45.0f + 150.0f * p);
 			const ImU32 fill = elemcol(s.helem[h], alpha);
 			const ImU32 line = elemcol(s.helem[h], 255);
+
 			const float ox = s.hx[h];
 			const float oz = s.hz[h];
 			const float dx = s.hdx[h];
@@ -125,131 +102,204 @@ namespace {
 			const float b = s.hb[h];
 
 			if (s.hshape[h] == arpg::HZCIRCLE) {
-				const ImVec2 o = tosp(c, ox, oz);
-				const float r = a * c.ppm;
-				dl->AddCircleFilled(o, r, fill, 32);
-				dl->AddCircle(o, r, line, 32, 1.0f);
-			} else if (s.hshape[h] == arpg::HZLINE) {
-				const float nx = -dz;
-				const float nz = dx;
-				const ImVec2 p0 = tosp(c, ox + nx * b, oz + nz * b);
-				const ImVec2 p1 = tosp(c, ox + dx * a + nx * b, oz + dz * a + nz * b);
-				const ImVec2 p2 = tosp(c, ox + dx * a - nx * b, oz + dz * a - nz * b);
-				const ImVec2 p3 = tosp(c, ox - nx * b, oz - nz * b);
-				dl->AddQuadFilled(p0, p1, p2, p3, fill);
-				dl->AddQuad(p0, p1, p2, p3, line, 1.0f);
-			} else if (s.hshape[h] == arpg::HZCONE) {
-				const float base = std::atan2(dz, dx);
-				const float half = std::acos(arpg::clampf(b, -1.0f, 1.0f));
-				ImVec2 pts[18];
-				pts[0] = tosp(c, ox, oz);
+				constexpr int kSegs = 32;
+				ImVec2 pts[kSegs];
+				bool ok = true;
 
-				for (int i = 0; i <= 16; ++i) {
-					const float u = base + half - (2.0f * half) * (static_cast<float>(i) / 16.0f);
-					pts[i + 1] = tosp(c, ox + a * std::cos(u), oz + a * std::sin(u));
+				for (int i = 0; i < kSegs; ++i) {
+					const float ang = (2.0f * kPi * static_cast<float>(i)) / static_cast<float>(kSegs);
+					if (!proj3d(ox + a * std::cos(ang), hy, oz + a * std::sin(ang), pts[i])) {
+						ok = false;
+						break;
+					}
 				}
+				if (!ok)
+					continue;
 
-				for (int i = 0; i < 18; ++i)
+				for (int i = 0; i < kSegs; ++i)
 					dl->PathLineTo(pts[i]);
 				dl->PathFillConvex(fill);
 
-				for (int i = 0; i < 18; ++i)
+				for (int i = 0; i < kSegs; ++i)
 					dl->PathLineTo(pts[i]);
-				dl->PathStroke(line, ImDrawFlags_Closed, 1.0f);
+				dl->PathStroke(line, ImDrawFlags_Closed, 1.5f);
+			} else if (s.hshape[h] == arpg::HZLINE) {
+				const float nx = -dz;
+				const float nz = dx;
+				ImVec2 p0, p1, p2, p3;
+				if (!proj3d(ox + nx * b, hy, oz + nz * b, p0))
+					continue;
+				if (!proj3d(ox + dx * a + nx * b, hy, oz + dz * a + nz * b, p1))
+					continue;
+				if (!proj3d(ox + dx * a - nx * b, hy, oz + dz * a - nz * b, p2))
+					continue;
+				if (!proj3d(ox - nx * b, hy, oz - nz * b, p3))
+					continue;
+
+				dl->AddQuadFilled(p0, p1, p2, p3, fill);
+				dl->AddQuad(p0, p1, p2, p3, line, 1.5f);
+			} else if (s.hshape[h] == arpg::HZCONE) {
+				constexpr int kArc = 16;
+				const float base = std::atan2(dz, dx);
+				const float half = std::acos(arpg::clampf(b, -1.0f, 1.0f));
+				ImVec2 pts[kArc + 2];
+
+				if (!proj3d(ox, hy, oz, pts[0]))
+					continue;
+
+				bool ok = true;
+				for (int i = 0; i <= kArc; ++i) {
+					const float u = base + half - (2.0f * half) * (static_cast<float>(i) / static_cast<float>(kArc));
+					if (!proj3d(ox + a * std::cos(u), hy, oz + a * std::sin(u), pts[i + 1])) {
+						ok = false;
+						break;
+					}
+				}
+				if (!ok)
+					continue;
+
+				// Triangle fan handles any cone opening angle safely
+				for (int i = 1; i <= kArc; ++i)
+					dl->AddTriangleFilled(pts[0], pts[i], pts[i + 1], fill);
+
+				for (int i = 0; i < kArc + 2; ++i)
+					dl->PathLineTo(pts[i]);
+				dl->PathStroke(line, ImDrawFlags_Closed, 1.5f);
 			}
 		}
 	}
 
-	void drawnote(ImDrawList* dl, const arpg::snap& s, const arpgui::cam& c) noexcept {
-		if (s.scene != arpg::SINST)
-			return;
+	void draw_rewind_feel(ImDrawList* dl,
+						  const arpg::snap& s,
+						  float a,
+						  const arpg::tuning& tun,
+						  const arpg3d::ViewConfig& cfg) noexcept {
+		const auto& feel = arpg3d::feel_state();
+		const float px = arpgui::lerp(s.p0x, s.p1x, a);
+		const float pz = arpgui::lerp(s.p0z, s.p1z, a);
 
-		const uint32_t n = s.nnote < arpg::NNOTE ? s.nnote : arpg::NNOTE;
+		// 1. Abandoned-future ghost tether
+		if (cfg.showGhostTether && feel.ghostAlpha > 0.01f) {
+			ImVec2 a2d{};
+			ImVec2 p2d{};
+			if (proj3d(feel.anchorX, 0.25f, feel.anchorZ, a2d) && proj3d(px, 0.25f, pz, p2d)) {
+				const uint8_t al = static_cast<uint8_t>(feel.ghostAlpha * 210.0f);
+				const ImU32 glow = IM_COL32(90, 195, 255, al / 3);
+				const ImU32 core = IM_COL32(150, 230, 255, al);
+				dl->AddLine(a2d, p2d, glow, 5.0f);
+				constexpr int kSegs = 12;
+				for (int i = 0; i < kSegs; i += 2) {
+					const float u0 = static_cast<float>(i) / static_cast<float>(kSegs);
+					const float u1 = static_cast<float>(i + 1) / static_cast<float>(kSegs);
+					const ImVec2 s0(a2d.x + (p2d.x - a2d.x) * u0, a2d.y + (p2d.y - a2d.y) * u0);
+					const ImVec2 s1(a2d.x + (p2d.x - a2d.x) * u1, a2d.y + (p2d.y - a2d.y) * u1);
+					dl->AddLine(s0, s1, core, 2.0f);
+				}
+			}
+		}
 
-		for (uint32_t i = 0; i < n; ++i) {
-			const float sx = arpgui::tosx(c, s.bag.nx[i]);
-			const float sy = arpgui::tosy(c, s.bag.nz[i]);
-			const ImVec2 p0(sx, sy - 6.0f);
-			const ImVec2 p1(sx + 6.0f, sy);
-			const ImVec2 p2(sx, sy + 6.0f);
-			const ImVec2 p3(sx - 6.0f, sy);
-			dl->AddQuadFilled(p0, p1, p2, p3, IM_COL32(255, 70, 255, 255));
-			dl->AddQuad(p0, p1, p2, p3, IM_COL32(20, 20, 20, 255), 1.0f);
+		// 2. Expanding paradox un-death rings at resurrected enemy feet
+		if (cfg.paradoxPopSec > 1e-4f) {
+			const uint32_t nen = s.nen < arpg::NENEMY ? s.nen : arpg::NENEMY;
+			for (uint32_t e = 0; e < nen; ++e) {
+				const uint8_t sid = s.esid[e];
+				if (sid >= arpg::NSPAWN)
+					continue;
+				const float rem = feel.paradoxPop[sid];
+				if (rem <= 0.0f)
+					continue;
+				const float u = 1.0f - (rem / cfg.paradoxPopSec);
+				const float ex = arpgui::lerp(s.ex0[e], s.ex1[e], a);
+				const float ez = arpgui::lerp(s.ez0[e], s.ez1[e], a);
+				const uint8_t k = s.ekind[e];
+				const float baseRad = k < arpg::NKIND ? tun.kind[k].radius : 0.4f;
+				const float rad = baseRad * (1.0f + 2.2f * u);
+				const uint8_t al = static_cast<uint8_t>((1.0f - u) * 230.0f);
+				const ImU32 col = IM_COL32(230, 150, 255, al);
+				constexpr int kRing = 20;
+				ImVec2 prev{};
+				bool hasPrev = false;
+				for (int i = 0; i <= kRing; ++i) {
+					const float ang = (2.0f * kPi * static_cast<float>(i)) / static_cast<float>(kRing);
+					ImVec2 pt{};
+					const bool ok = proj3d(ex + std::cos(ang) * rad, 0.05f, ez + std::sin(ang) * rad, pt);
+					if (ok && hasPrev)
+						dl->AddLine(prev, pt, col, 2.5f * (1.0f - 0.5f * u));
+					prev = pt;
+					hasPrev = ok;
+				}
+			}
+		}
+
+		// 3. Loot reabsorption streaks
+		for (const auto& st : feel.streaks) {
+			if (st.ttl <= 0.0f)
+				continue;
+			const float u = 1.0f - (st.ttl / st.maxTtl);
+			const float tail = u > 0.35f ? (u - 0.35f) : 0.0f;
+			ImVec2 p0{};
+			ImVec2 p1{};
+			if (proj3d(arpgui::lerp(st.x0, st.x1, tail), 0.2f, arpgui::lerp(st.z0, st.z1, tail), p0) &&
+				proj3d(arpgui::lerp(st.x0, st.x1, u), 0.2f, arpgui::lerp(st.z0, st.z1, u), p1)) {
+				const uint8_t al = static_cast<uint8_t>((1.0f - u) * 255.0f);
+				const ImU32 col = (st.col & 0x00FFFFFFu) | (static_cast<ImU32>(al) << 24);
+				dl->AddLine(p0, p1, col, 3.0f * (1.0f - 0.5f * u));
+			}
 		}
 	}
 
-	void drawproj(ImDrawList* dl, const arpg::snap& s, float a, const arpg::tuning& tun, const arpgui::cam& c) noexcept {
-		const uint32_t n = s.npr < arpg::NPROJ ? s.npr : arpg::NPROJ;
-		const float r0 = maxf(2.0f, tun.shotradius * c.ppm);
-		const float r1 = maxf(3.0f, 0.2f * c.ppm);
-
-		for (uint32_t q = 0; q < n; ++q) {
-			const float x = arpgui::lerp(s.qx0[q], s.qx1[q], a);
-			const float z = arpgui::lerp(s.qz0[q], s.qz1[q], a);
-			const ImVec2 p(arpgui::tosx(c, x), arpgui::tosy(c, z));
-
-			if (s.qside[q] == 0)
-				dl->AddCircleFilled(p, r0, IM_COL32(255, 255, 255, 255), 8);
-			else
-				dl->AddCircleFilled(p, r1, IM_COL32(255, 140, 40, 255), 8);
-		}
-	}
-
-	void drawen(ImDrawList* dl, const arpg::snap& s, float a, const arpg::tuning& tun, const arpgui::cam& c) noexcept {
+	void drawen_bars(ImDrawList* dl, const arpg::snap& s, float a, const arpg::tuning& tun) noexcept {
 		const uint32_t n = s.nen < arpg::NENEMY ? s.nen : arpg::NENEMY;
 		const float fh = ImGui::GetFontSize();
 
 		for (uint32_t e = 0; e < n; ++e) {
 			const float x = arpgui::lerp(s.ex0[e], s.ex1[e], a);
 			const float z = arpgui::lerp(s.ez0[e], s.ez1[e], a);
-			const ImVec2 p(arpgui::tosx(c, x), arpgui::tosy(c, z));
 			const uint8_t k = s.ekind[e];
-			const float r = (k < arpg::NKIND ? tun.kind[k].radius : 0.4f) * c.ppm;
+			const bool isBoss = k < arpg::NKIND && (tun.kind[k].flags & arpg::KBOSS) != 0;
+			const float radius = k < arpg::NKIND ? tun.kind[k].radius : 0.4f;
 
-			dl->AddCircleFilled(p, r, encol(k), 16);
+			// Anchor above the enemy's 3D head
+			const float headY = isBoss ? 3.2f : (1.6f + radius);
+			ImVec2 p{};
+			if (!proj3d(x, headY, z, p))
+				continue;
 
-			if (s.estate[e] == arpg::ESWIND)
-				dl->AddCircle(p, r + 3.0f, IM_COL32(255, 255, 255, 255), 16, 2.0f);
-			else if (s.estate[e] == arpg::ESSTRIKE)
-				dl->AddCircle(p, r + 3.0f, IM_COL32(255, 230, 80, 255), 16, 2.0f);
+			const float halfW = arpg::clampf(radius * 44.0f, 18.0f, 56.0f);
+			const float bx0 = p.x - halfW;
+			const float bx1 = p.x + halfW;
+			const float by1 = p.y;
+			const float by0 = by1 - 4.0f;
 
-			const float bx0 = p.x - r;
-			const float bx1 = p.x + r;
-			const float by1 = p.y - r - 4.0f;
-			const float by0 = by1 - 3.0f;
-			dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx1, by1), IM_COL32(40, 40, 40, 255));
+			dl->AddRectFilled(ImVec2(bx0 - 1.0f, by0 - 1.0f), ImVec2(bx1 + 1.0f, by1 + 1.0f), IM_COL32(20, 20, 20, 220));
+			dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx1, by1), IM_COL32(45, 45, 45, 255));
 
 			const int32_t emax = s.emax[e];
 			if (emax > 0 && s.elife[e] > 0) {
 				const float frac = arpg::clampf(static_cast<float>(s.elife[e]) / static_cast<float>(emax), 0.0f, 1.0f);
-				dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + 2.0f * r * frac, by1), IM_COL32(80, 200, 80, 255));
+				dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + 2.0f * halfW * frac, by1), IM_COL32(80, 210, 80, 255));
 			}
 
 			if (s.estacks[e] > 0) {
 				char buf[16];
 				std::snprintf(buf, sizeof(buf), "+%u", static_cast<unsigned>(s.estacks[e]));
-				dl->AddText(ImVec2(bx1 + 3.0f, by0 + 1.5f - fh * 0.5f), IM_COL32(140, 200, 255, 255), buf);
+				dl->AddText(ImVec2(bx1 + 4.0f, by0 + 2.0f - fh * 0.5f), IM_COL32(140, 200, 255, 255), buf);
 			}
 		}
 	}
 
-	void drawpl(ImDrawList* dl, const arpg::snap& s, float a, const arpg::tuning& tun, const arpgui::cam& c) noexcept {
-		const float px = arpgui::lerp(s.p0x, s.p1x, a);
-		const float pz = arpgui::lerp(s.p0z, s.p1z, a);
-		const ImVec2 pp(arpgui::tosx(c, px), arpgui::tosy(c, pz));
-		const ImVec2 fp(arpgui::tosx(c, px + s.fx), arpgui::tosy(c, pz + s.fz));
-
-		dl->AddCircleFilled(pp, tun.pradius * c.ppm, IM_COL32(60, 220, 230, 255), 16);
-		dl->AddLine(pp, fp, IM_COL32(255, 255, 255, 255), 2.0f);
-
+	void draw_move_target(ImDrawList* dl, const arpg::snap& s) noexcept {
 		const float dx = s.tx - s.p1x;
 		const float dz = s.tz - s.p1z;
-		if (dx * dx + dz * dz > 0.1f * 0.1f) {
-			const float tx = arpgui::tosx(c, s.tx);
-			const float ty = arpgui::tosy(c, s.tz);
-			dl->AddLine(ImVec2(tx - 3.0f, ty), ImVec2(tx + 3.0f, ty), IM_COL32(255, 255, 255, 255), 1.0f);
-			dl->AddLine(ImVec2(tx, ty - 3.0f), ImVec2(tx, ty + 3.0f), IM_COL32(255, 255, 255, 255), 1.0f);
-		}
+		if (dx * dx + dz * dz <= 0.1f * 0.1f)
+			return;
+
+		ImVec2 pt{};
+		if (!proj3d(s.tx, 0.03f, s.tz, pt))
+			return;
+
+		dl->AddLine(ImVec2(pt.x - 5.0f, pt.y), ImVec2(pt.x + 5.0f, pt.y), IM_COL32(255, 255, 255, 220), 1.5f);
+		dl->AddLine(ImVec2(pt.x, pt.y - 5.0f), ImVec2(pt.x, pt.y + 5.0f), IM_COL32(255, 255, 255, 220), 1.5f);
 	}
 
 	void drawboss(ImDrawList* dl, const arpg::snap& s, const arpg::tuning& tun, const ImVec2& ds) noexcept {
@@ -362,24 +412,23 @@ namespace {
 		ImGui::End();
 	}
 
-}
+} // namespace
 
 namespace arpgui {
 
-	void draw(const arpg::snap& s, float t, const arpg::tuning& tun, const cam& c) noexcept {
+	void draw(const arpg::snap& s, float t, const arpg::tuning& tun, const arpg3d::ViewConfig& cfg) noexcept {
 		const ImVec2 ds = ImGui::GetIO().DisplaySize;
 		const float a = s.nolerp ? 1.0f : t;
 
 		if (ImDrawList* dl = ImGui::GetBackgroundDrawList()) {
-			if (c.ppm > 0.0f) {
-				drawarea(dl, s, tun, c);
-				drawground(dl, s, c);
-				drawhaz(dl, s, c);
-				drawnote(dl, s, c);
-				drawproj(dl, s, a, tun, c);
-				drawen(dl, s, a, tun, c);
-				drawpl(dl, s, a, tun, c);
-			}
+			if (cfg.showArenaBorder)
+				drawarea(dl, s, tun);
+			drawhaz(dl, s);
+			if (cfg.showMoveCrosshair)
+				draw_move_target(dl, s);
+			draw_rewind_feel(dl, s, a, tun, cfg);
+			if (cfg.showEnemyBars)
+				drawen_bars(dl, s, a, tun);
 			drawboss(dl, s, tun, ds);
 			drawover(dl, s, tun, ds);
 		}
@@ -387,4 +436,4 @@ namespace arpgui {
 		drawhud(s, tun, ds);
 	}
 
-}
+} // namespace arpgui
