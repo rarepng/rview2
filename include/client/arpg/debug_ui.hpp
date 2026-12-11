@@ -38,9 +38,5 @@ namespace arpgui {
 		}
 	};
 
-	bool debug_ui(DebugUiState& st,
-				  arpgsim& sim,
-				  simrt<arpgsim>& rt,
-				  arpg::tuning& ui_tun,
-				  arpg3d::ViewConfig& vcfg) noexcept;
+	bool debug_ui(DebugUiState& st, arpgsim& sim, simrt<arpgsim>& rt, arpg::tuning& ui_tun, arpg3d::ViewConfig& vcfg) noexcept;
 }

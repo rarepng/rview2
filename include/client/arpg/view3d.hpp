@@ -6,7 +6,7 @@
 
 namespace arpg3d {
 
-    struct ViewConfig {
+	struct ViewConfig {
 		float camY = 18.0f;
 		float camZ = 12.0f;
 		float fovDeg = 45.0f;
@@ -14,7 +14,7 @@ namespace arpg3d {
 		float farZ = 200.0f;
 		float rewindFovAdd = 6.0f;
 		float rewindDollyY = 2.2f;
-float rewindDollyZ = 1.4f;
+		float rewindDollyZ = 1.4f;
 		float wallShakeAmp = 0.45f;
 		float releaseSlowMoScale = 0.25f;
 		float releaseRampSec = 0.18f;
@@ -56,7 +56,7 @@ float rewindDollyZ = 1.4f;
 
 	bool world_to_screen(glm::vec3 world, ImVec2& out) noexcept;
 
-    struct LootStreak {
+	struct LootStreak {
 		float x0 = 0.0f, z0 = 0.0f;
 		float x1 = 0.0f, z1 = 0.0f;
 		uint32_t col = 0;
@@ -74,13 +74,7 @@ float rewindDollyZ = 1.4f;
 		uint32_t streakHead = 0;
 	};
 
-	void sync(rvkbucket& mvkobjs,
-			  const arpg::snap& s,
-			  float a,
-			  const arpg::tuning& tun,
-			  const ViewConfig& cfg,
-			  bool newTick,
-			  float frameDt) noexcept;
+	void sync(rvkbucket& mvkobjs, const arpg::snap& s, float a, const arpg::tuning& tun, const ViewConfig& cfg, bool newTick, float frameDt) noexcept;
 
 	const FeelState& feel_state() noexcept;
 

@@ -129,11 +129,10 @@ void client::boot(rvkbucket& mvkobjs) {
 	gok = tuned && gsim.init(gtun, 0);
 	gdebug.init(gtun);
 
-	if (gok){
-    	arpg3d::boot(mvkobjs);
+	if (gok) {
+		arpg3d::boot(mvkobjs);
 		arpgaudio::boot();
-	}
-	else{
+	} else {
 		SDL_Log("arpg: sim init failed, stopping here");
 	}
 }
@@ -290,9 +289,7 @@ void client::frame(rvkbucket& mvkobjs) {
 	}
 
 	const uint64_t nowNs = SDL_GetTicksNS();
-	const float frameDt = (glastFrameNs != 0 && nowNs > glastFrameNs)
-		? static_cast<float>(nowNs - glastFrameNs) * 1e-9f
-		: (1.0f / 60.0f);
+	const float frameDt = (glastFrameNs != 0 && nowNs > glastFrameNs) ? static_cast<float>(nowNs - glastFrameNs) * 1e-9f : (1.0f / 60.0f);
 	glastFrameNs = nowNs;
 
 	const auto& s = gsnap->s;
@@ -388,7 +385,7 @@ void client::frame(rvkbucket& mvkobjs) {
 
 void client::ui(rvkbucket&, VkCommandBuffer) {
 	if (gsnap) {
-		arpgui::draw(gsnap->s, galpha, gtun,gviewcfg);
+		arpgui::draw(gsnap->s, galpha, gtun, gviewcfg);
 
 
 		arpgui::asks a{};
@@ -446,7 +443,7 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 }
 
 void client::quit(rvkbucket&) {
-	if (gstarted && !gstopped){
+	if (gstarted && !gstopped) {
 		stopsim();
 		arpgaudio::quit();
 		arpg3d::quit();

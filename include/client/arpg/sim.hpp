@@ -217,10 +217,13 @@ namespace arpg {
 	F(hubw)                                                                                                                                          \
 	F(hubd)                                                                                                                                          \
 	F(hubx)                                                                                                                                          \
-	F(hubz) F(insw) F(insd) F(insx) F(insz) I(plife) F(pspeed) F(pradius) F(parrive) F(shotcd) F(shotspeed) F(shotttl) F(shotradius) I(shotdmg)      \
-		U(shotn) F(spreadc) F(spreads) F(conecd) F(conerange) F(conecos) I(conedmg) F(preach) F(freach) F(deadt) U(sanddev) I(racost) I(rdcost)      \
-		U(rdouble) U(raccel) U(rstep) U(rdrain) I(stlife) I(stdmg) I(wpenv) I(wdownv) I(wishx) U(vper) U(nstock) U(vdev) U(vresw) I(rescap) U(hz) 	 \
-		I(pasp) I(easp) I(projmul) U(rcatch) U(rmin)
+	F(hubz)                                                                                                                                          \
+	F(insw)                                                                                                                                          \
+	F(insd)                                                                                                                                          \
+	F(insx) F(insz) I(plife) F(pspeed) F(pradius) F(parrive) F(shotcd) F(shotspeed) F(shotttl) F(shotradius) I(shotdmg) U(shotn) F(spreadc)          \
+		F(spreads) F(conecd) F(conerange) F(conecos) I(conedmg) F(preach) F(freach) F(deadt) U(sanddev) I(racost) I(rdcost) U(rdouble) U(raccel)     \
+			U(rstep) U(rdrain) I(stlife) I(stdmg) I(wpenv) I(wdownv) I(wishx) U(vper) U(nstock) U(vdev) U(vresw) I(rescap) U(hz) I(pasp) I(easp)     \
+				I(projmul) U(rcatch) U(rmin)
 #define ARPG_TKIND(F, I, U) I(life) F(radius) F(speed) I(xp) I(sand) F(gearp) U(flags) I(x)
 #define ARPG_TPOINT(F, I, U) U(kind) F(x) F(z) F(delay) F(respawn)
 #define ARPG_TATTACK(F, I, U) F(aggro) F(range) F(windup) F(strike) F(recover) F(arc) F(pspeed) F(pttl) F(pradius) I(dmg) U(elem)

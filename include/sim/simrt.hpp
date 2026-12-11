@@ -22,7 +22,7 @@ struct simcfg {
 	bool fast = false;			  // --fast
 	uint64_t ticks = 0;			  // --ticks <n>
 	uint32_t journalcap = 1u << 20;
-	uint32_t hz = 0;			  // 0 = G::hz
+	uint32_t hz = 0; // 0 = G::hz
 };
 inline simcfg simargs(int argc, char** argv) noexcept {
 	simcfg c{};
@@ -240,9 +240,9 @@ template <typename G> struct simrt {
 				break;
 		}
 		const uint64_t now = mnow();
-		const double dt_ticks = (ts > 0.0f && now > base_now)
-			? (static_cast<double>(now - base_now) / static_cast<double>(f)) * static_cast<double>(hz) * static_cast<double>(ts)
-			: 0.0;
+		const double dt_ticks = (ts > 0.0f && now > base_now) ? (static_cast<double>(now - base_now) / static_cast<double>(f)) *
+																	static_cast<double>(hz) * static_cast<double>(ts)
+															  : 0.0;
 		const double ahead = static_cast<double>(static_cast<int64_t>(base_next) - 1 - static_cast<int64_t>(tick));
 		const double x = ahead + base_acc + dt_ticks;
 		return x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x);
@@ -274,9 +274,9 @@ template <typename G> struct simrt {
 				if (clk_seq.load(std::memory_order_relaxed) == s0)
 					break;
 			}
-			const double dt_ticks = now > base_now
-				? (static_cast<double>(now - base_now) / static_cast<double>(f)) * static_cast<double>(hz) * static_cast<double>(ts)
-				: 0.0;
+			const double dt_ticks =
+				now > base_now ? (static_cast<double>(now - base_now) / static_cast<double>(f)) * static_cast<double>(hz) * static_cast<double>(ts)
+							   : 0.0;
 			const double rem_ticks = 1.0 - (base_acc + dt_ticks);
 			if (rem_ticks <= 0.0)
 				return 100000ull;
@@ -362,9 +362,10 @@ template <typename G> struct simrt {
 							break;
 						accum -= 1.0;
 						const float ts = clamp_timescale(timescale.load(std::memory_order_relaxed));
-						const uint64_t late = (ts > 0.0f && accum > 0.0)
-							? static_cast<uint64_t>(accum * static_cast<double>(f) / (static_cast<double>(hz) * static_cast<double>(ts)))
-							: 0;
+						const uint64_t late =
+							(ts > 0.0f && accum > 0.0)
+								? static_cast<uint64_t>(accum * static_cast<double>(f) / (static_cast<double>(hz) * static_cast<double>(ts)))
+								: 0;
 						due = late < now ? now - late : 0;
 					}
 				}
@@ -383,9 +384,9 @@ template <typename G> struct simrt {
 			} else {
 				const float ts = clamp_timescale(timescale.load(std::memory_order_relaxed));
 				const uint64_t now = mnow();
-				const double dt_ticks = (ts > 0.0f && now > ln)
-					? (static_cast<double>(now - ln) / static_cast<double>(f)) * static_cast<double>(hz) * static_cast<double>(ts)
-					: 0.0;
+				const double dt_ticks = (ts > 0.0f && now > ln) ? (static_cast<double>(now - ln) / static_cast<double>(f)) * static_cast<double>(hz) *
+																	  static_cast<double>(ts)
+																: 0.0;
 				need = (ac + dt_ticks) >= 1.0;
 			}
 			if (!need)

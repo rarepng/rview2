@@ -51,23 +51,27 @@ namespace {
 	}
 
 	constexpr const char* kKindNames[arpg::NKIND] = {
-		"0: Dummy", "1: Grunt", "2: Caster", "3: Brute", "4: Dog (Boss)", "5: Kind 5", "6: Kind 6", "7: Kind 7"
-	};
-	constexpr const char* kElemNames[arpg::NELEM] = { "Physical", "Fire", "Cold", "Lightning" };
-	constexpr const char* kShapeNames[3] = { "Circle", "Line", "Cone" };
-	constexpr const char* kPlaceNames[2] = { "Boss", "Target" };
-	constexpr const char* kRarNames[3] = { "Normal", "Magic", "Rare" };
-	constexpr const char* kBaseNames[3] = { "Weapon", "Chest", "Ring" };
+		"0: Dummy", "1: Grunt", "2: Caster", "3: Brute", "4: Dog (Boss)", "5: Kind 5", "6: Kind 6", "7: Kind 7"};
+	constexpr const char* kElemNames[arpg::NELEM] = {"Physical", "Fire", "Cold", "Lightning"};
+	constexpr const char* kShapeNames[3] = {"Circle", "Line", "Cone"};
+	constexpr const char* kPlaceNames[2] = {"Boss", "Target"};
+	constexpr const char* kRarNames[3] = {"Normal", "Magic", "Rare"};
+	constexpr const char* kBaseNames[3] = {"Weapon", "Chest", "Ring"};
 	constexpr const char* kAffNames[arpg::NAFF] = {
-		"0: None", "1: Life", "2: Damage %", "3: Action Speed %", "4: Fire Res %", "5: Cold Res %", "6: Light Res %", "7: Unused"
-	};
-	constexpr const char* kEncNames[arpg::NENC] = { "0: Dummy Grid", "1: Stress 64", "2: Waves", "3: Dog Boss" };
-	constexpr const char* kNodeKindNames[2] = { "Minor", "Notable" };
+		"0: None", "1: Life", "2: Damage %", "3: Action Speed %", "4: Fire Res %", "5: Cold Res %", "6: Light Res %", "7: Unused"};
+	constexpr const char* kEncNames[arpg::NENC] = {"0: Dummy Grid", "1: Stress 64", "2: Waves", "3: Dog Boss"};
+	constexpr const char* kNodeKindNames[2] = {"Minor", "Notable"};
 }
 
-#define UI_F(x) if (filter.PassFilter(#x)) dirty |= drag_f(#x, row.x);
-#define UI_I(x) if (filter.PassFilter(#x)) dirty |= drag_i(#x, row.x);
-#define UI_U(x) if (filter.PassFilter(#x)) dirty |= drag_u(#x, row.x);
+#define UI_F(x)                                                                                                                                      \
+	if (filter.PassFilter(#x))                                                                                                                       \
+		dirty |= drag_f(#x, row.x);
+#define UI_I(x)                                                                                                                                      \
+	if (filter.PassFilter(#x))                                                                                                                       \
+		dirty |= drag_i(#x, row.x);
+#define UI_U(x)                                                                                                                                      \
+	if (filter.PassFilter(#x))                                                                                                                       \
+		dirty |= drag_u(#x, row.x);
 
 #define UI_U_SCALAR(x)                                                                                                                               \
 	if (filter.PassFilter(#x)) {                                                                                                                     \
@@ -80,11 +84,7 @@ namespace {
 #define UI_RAW_U(x) dirty |= drag_u(#x, row.x);
 
 namespace arpgui {
-	bool debug_ui(DebugUiState& st,
-				  arpgsim& sim,
-				  simrt<arpgsim>& rt,
-				  arpg::tuning& ui_tun,
-				  arpg3d::ViewConfig& vcfg) noexcept {
+	bool debug_ui(DebugUiState& st, arpgsim& sim, simrt<arpgsim>& rt, arpg::tuning& ui_tun, arpg3d::ViewConfig& vcfg) noexcept {
 		if (!st.open)
 			return false;
 
@@ -114,8 +114,8 @@ namespace arpgui {
 			if (ImGui::SliderFloat("Timescale", &st.user_timescale, 0.05f, 3.0f, "%.2fx")) {
 				rt.timescale.store(st.user_timescale, std::memory_order_relaxed);
 			}
-			constexpr float presets[5] = { 0.1f, 0.25f, 0.5f, 1.0f, 2.0f };
-			constexpr const char* plabels[5] = { "0.1x", "0.25x", "0.5x", "1x", "2x" };
+			constexpr float presets[5] = {0.1f, 0.25f, 0.5f, 1.0f, 2.0f};
+			constexpr const char* plabels[5] = {"0.1x", "0.25x", "0.5x", "1x", "2x"};
 			for (int i = 0; i < 5; ++i) {
 				ImGui::SameLine();
 				if (ImGui::SmallButton(plabels[i])) {
@@ -292,7 +292,7 @@ namespace arpgui {
 					dirty |= combo_u("place", row.place, kPlaceNames, 2);
 					dirty |= combo_u("elem", row.elem, kElemNames, static_cast<int>(arpg::NELEM));
 #define UI_HK_U(x)                                                                                                                                   \
-	if (std::string_view(#x) != "shape" && std::string_view(#x) != "place" && std::string_view(#x) != "elem")                                       \
+	if (std::string_view(#x) != "shape" && std::string_view(#x) != "place" && std::string_view(#x) != "elem")                                        \
 		dirty |= drag_u(#x, row.x);
 					ARPG_THKIND(UI_RAW_F, UI_RAW_I, UI_HK_U)
 #undef UI_HK_U

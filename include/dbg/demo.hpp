@@ -79,32 +79,32 @@ namespace rdemo {
 			  }
 		  }}}};
 
-	inline constexpr std::array<DemoSpawn, 1> CUBE_GRID_SPAWNS = {
-		{{"resources/ren.glb",
-		  10000,
-		  glm::vec3(0.0f),
-		  [](uint32_t idx, uint32_t total, model_manager::Entity e, glm::vec3 origin) {
-			  uint32_t dim = calc_grid_dim(total);
+	inline constexpr std::array<DemoSpawn, 1> CUBE_GRID_SPAWNS = {{
+		{"resources/ren.glb",
+		 10000,
+		 glm::vec3(0.0f),
+		 [](uint32_t idx, uint32_t total, model_manager::Entity e, glm::vec3 origin) {
+			 uint32_t dim = calc_grid_dim(total);
 
-			  uint32_t z = idx / (dim * dim);
-			  uint32_t y = (idx / dim) % dim;
-			  uint32_t x = idx % dim;
+			 uint32_t z = idx / (dim * dim);
+			 uint32_t y = (idx / dim) % dim;
+			 uint32_t x = idx % dim;
 
-			  float spacing = 10.0f;
-			  model_manager::g_registry.position(e) = origin + glm::vec3(x * spacing, y * spacing, z * spacing);
+			 float spacing = 10.0f;
+			 model_manager::g_registry.position(e) = origin + glm::vec3(x * spacing, y * spacing, z * spacing);
 
-			  uint32_t dense = model_manager::g_registry.get_dense_index(e);
-			  uint32_t modelID = g_scene.modelIDs[dense];
+			 uint32_t dense = model_manager::g_registry.get_dense_index(e);
+			 uint32_t modelID = g_scene.modelIDs[dense];
 
-			  auto it = model_manager::g_cpuModels.find(modelID);
+			 auto it = model_manager::g_cpuModels.find(modelID);
 
-			  if (it != model_manager::g_cpuModels.end() && !it->second.defaultClips.empty()) {
-				  uint32_t num_clips = static_cast<uint32_t>(it->second.defaultClips.size());
-				  uint32_t rand_clip_idx = static_cast<uint32_t>(pcg_hash(idx) * num_clips);
+			 if (it != model_manager::g_cpuModels.end() && !it->second.defaultClips.empty()) {
+				 uint32_t num_clips = static_cast<uint32_t>(it->second.defaultClips.size());
+				 uint32_t rand_clip_idx = static_cast<uint32_t>(pcg_hash(idx) * num_clips);
 
-				  g_scene.poolHandles[dense] = it->second.defaultClips[rand_clip_idx];
-			  }
-		  }},
+				 g_scene.poolHandles[dense] = it->second.defaultClips[rand_clip_idx];
+			 }
+		 }},
 		//  {"resources/nelf.glb",
 		//   2000,
 		//   glm::vec3(2.0f, 2.0f, 2.0f),
@@ -208,7 +208,7 @@ namespace rdemo {
 		// 	  }
 		//   }}
 
-		}};
+	}};
 
 	inline constexpr std::array<DemoScene, 2> SCENES = {{{"20k mixed grid", MIXED_GRID_SPAWNS}, {"20k interleaved", CUBE_GRID_SPAWNS}}};
 

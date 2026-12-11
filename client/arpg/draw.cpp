@@ -165,11 +165,7 @@ namespace {
 		}
 	}
 
-	void draw_rewind_feel(ImDrawList* dl,
-						  const arpg::snap& s,
-						  float a,
-						  const arpg::tuning& tun,
-						  const arpg3d::ViewConfig& cfg) noexcept {
+	void draw_rewind_feel(ImDrawList* dl, const arpg::snap& s, float a, const arpg::tuning& tun, const arpg3d::ViewConfig& cfg) noexcept {
 		const auto& feel = arpg3d::feel_state();
 		const float px = arpgui::lerp(s.p0x, s.p1x, a);
 		const float pz = arpgui::lerp(s.p0z, s.p1z, a);

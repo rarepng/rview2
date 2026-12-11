@@ -29,8 +29,8 @@ namespace {
 	};
 
 	constexpr std::array<AssetDesc, arpg3d::M_COUNT> g_manifest = {{
-		{"resources/p0.glb", 0.0f,  0.0f}, // M_HUB
-		{"resources/p0.glb", 0.0f,  0.0f}, // M_INST
+		{"resources/p0.glb", 0.0f, 0.0f},  // M_HUB
+		{"resources/p0.glb", 0.0f, 0.0f},  // M_INST
 		{"resources/p0.glb", 0.40f, 0.0f}, // M_PLAYER
 		{"resources/p0.glb", 0.50f, 0.0f}, // M_ENEMY0
 		{"resources/p0.glb", 0.45f, 0.0f}, // M_ENEMY1
@@ -195,7 +195,7 @@ namespace {
 		g_scene.tints[d] = tint;
 		model_manager::g_registry.is_visible[d] = true;
 	}
- 
+
 	void on_asset_committed(uint32_t /*idx*/, uint32_t /*total*/, model_manager::Entity e, glm::vec3 tag) {
 		if (!model_manager::g_registry.is_valid(e)) {
 			return;
@@ -434,13 +434,8 @@ namespace arpg3d {
 		}
 	}
 
-	void sync(rvkbucket& mvkobjs,
-			  const arpg::snap& s,
-			  float alpha,
-			  const arpg::tuning& tun,
-			  const ViewConfig& cfg,
-			  bool newTick,
-			  float frameDt) noexcept {
+	void
+	sync(rvkbucket& mvkobjs, const arpg::snap& s, float alpha, const arpg::tuning& tun, const ViewConfig& cfg, bool newTick, float frameDt) noexcept {
 		poll_gpu_ready();
 
 		const float dt = std::clamp(frameDt, 0.0f, 0.1f);
@@ -492,9 +487,7 @@ namespace arpg3d {
 		rview::core::camwpos = camPos;
 
 		const float simDt = 1.0f / static_cast<float>(tun.hz ? tun.hz : arpg::HZ_STATIC);
-		const float tickStep = (s.scrub == arpg::SCBACK) ? -static_cast<float>(s.scrub_steps)
-							 : (s.scrub == arpg::SCHELD) ? 0.0f
-														 : 1.0f;
+		const float tickStep = (s.scrub == arpg::SCBACK) ? -static_cast<float>(s.scrub_steps) : (s.scrub == arpg::SCHELD) ? 0.0f : 1.0f;
 		const float worldSec = std::max(0.0f, (static_cast<float>(s.wtick) + (s.nolerp ? 0.0f : a * tickStep)) * simDt);
 		for (uint32_t i = 0; i < g_uniqueCount; ++i) {
 			const uint32_t handle = g_uniqueAssets[i].poolHandle;

@@ -413,12 +413,12 @@ namespace {
 		std::printf("analyze: stacks total %llu max %llu\n", static_cast<unsigned long long>(sttot), static_cast<unsigned long long>(stmax));
 
 		char q1[32], q2[32];
-		fmtmin(q1, s.hasq1, s.q1tick,hz);
-		fmtmin(q2, s.hasq2, s.q2tick,hz);
+		fmtmin(q1, s.hasq1, s.q1tick, hz);
+		fmtmin(q2, s.hasq2, s.q2tick, hz);
 		std::printf("analyze: quests q1 %s q2 %s\n", q1, q2);
 
 		char df[32];
-		fmtmin(df, s.hasdog, s.dogtick,hz);
+		fmtmin(df, s.hasdog, s.dogtick, hz);
 		std::printf("analyze: dog kills %llu first %s\n", static_cast<unsigned long long>(s.dogkills), df);
 
 		const uint64_t wtaken = sim.live.bld.wishes;

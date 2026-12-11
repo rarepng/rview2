@@ -2090,7 +2090,7 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 		g_kill_queue.clear();
 	}
-	
+
 	client::frame(mvkobjs);
 
 	gm.stage(mstage::statechg);
