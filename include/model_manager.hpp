@@ -173,6 +173,7 @@ namespace model_manager {
 		float currentTime = 0.0f;
 		float playbackSpeed = 1.0f;
 		bool loop = true;
+		bool externalTime = false;
 
 		uint8_t activeIKChains = 0;
 		alignas(16) std::array<PoolIKEffector, MAX_IK_CHAINS> ikEffectors{};
@@ -969,7 +970,9 @@ namespace model_manager {
 			if (pool.frameCount == 0 || pool.duration <= 0.0f)
 				continue;
 
-			pool.currentTime += deltaTime * pool.playbackSpeed;
+			if (!pool.externalTime) {
+				pool.currentTime += deltaTime * pool.playbackSpeed;
+			}
 			uint32_t frameIndex = PoolFrameIndex(pool);
 
 			if constexpr ((Flags & ANIM_FLAG_CPU_BAKED) != 0) {

@@ -1,36 +1,15 @@
 #pragma once
 #include <client/arpg/sim.hpp>
+#include <client/arpg/view3d.hpp>
 
 
 namespace arpgui {
 
-	struct cam {
-		float cx, cy;
-		float px, pz;
-		float ppm;
-	};
-
-	inline float tosx(const cam& c, float x) noexcept {
-		return c.cx + (x - c.px) * c.ppm;
-	}
-
-	inline float tosy(const cam& c, float z) noexcept {
-		return c.cy - (z - c.pz) * c.ppm;
-	}
-
-	inline float towx(const cam& c, float sx) noexcept {
-		return c.px + (sx - c.cx) / c.ppm;
-	}
-
-	inline float towz(const cam& c, float sy) noexcept {
-		return c.pz - (sy - c.cy) / c.ppm;
-	}
 
 	inline float lerp(float a, float b, float t) noexcept {
 		return a + (b - a) * t;
 	}
-
-	void draw(const arpg::snap& s, float t, const arpg::tuning& tun, const cam& c) noexcept;
+	void draw(const arpg::snap& s, float t, const arpg::tuning& tun, const arpg3d::ViewConfig& cfg) noexcept;
 
 	struct shown {
 		bool build;

@@ -93,14 +93,13 @@ namespace {
 					 static_cast<unsigned long long>(c));
 	}
 
-	void fmtmin(char (&buf)[32], bool ok, uint64_t tick) noexcept {
+	void fmtmin(char (&buf)[32], bool ok, uint64_t tick, uint32_t hz) noexcept {
 		if (!ok) {
 			buf[0] = '-';
 			buf[1] = '\0';
 			return;
 		}
-
-		std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(tick) / 7200.0);
+		std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(tick) / (static_cast<double>(hz ? hz : 1u) * 60.0));
 	}
 
 	void scrubtick(const arpgsim& sim, std::FILE* csv, tally& s, uint64_t t, uint64_t wt, uint32_t si, bool same) noexcept {
@@ -337,7 +336,8 @@ namespace {
 	}
 
 	void summary(const arpgsim& sim, const tally& s, uint64_t ticksrun) noexcept {
-		const double mins = static_cast<double>(ticksrun) / 7200.0;
+		const uint32_t hz = sim.tun.hz ? sim.tun.hz : 1u;
+		const double mins = static_cast<double>(ticksrun) / (static_cast<double>(hz) * 60.0);
 		const double kpm = mins > 0.0 ? static_cast<double>(s.kills) / mins : 0.0;
 
 		std::printf("analyze: time ticks %llu forward %llu scrub %llu minutes %.2f\n",
@@ -413,12 +413,12 @@ namespace {
 		std::printf("analyze: stacks total %llu max %llu\n", static_cast<unsigned long long>(sttot), static_cast<unsigned long long>(stmax));
 
 		char q1[32], q2[32];
-		fmtmin(q1, s.hasq1, s.q1tick);
-		fmtmin(q2, s.hasq2, s.q2tick);
+		fmtmin(q1, s.hasq1, s.q1tick,hz);
+		fmtmin(q2, s.hasq2, s.q2tick,hz);
 		std::printf("analyze: quests q1 %s q2 %s\n", q1, q2);
 
 		char df[32];
-		fmtmin(df, s.hasdog, s.dogtick);
+		fmtmin(df, s.hasdog, s.dogtick,hz);
 		std::printf("analyze: dog kills %llu first %s\n", static_cast<unsigned long long>(s.dogkills), df);
 
 		const uint64_t wtaken = sim.live.bld.wishes;
@@ -507,8 +507,8 @@ int analyze(arpgsim& sim, const char* journal, const char* events) noexcept {
 	const uint64_t ncmd = r64(buf + 24);
 	const uint64_t nchk = r64(buf + 32);
 
-	if (hz != 120) {
-		std::printf("arpgtest: analyze: %s: hz is %u, expected 120\n", journal, static_cast<unsigned>(hz));
+	if (hz != sim.tun.hz) {
+		std::printf("arpgtest: analyze: %s: hz is %u, expected %u\n", journal, static_cast<unsigned>(hz), static_cast<unsigned>(sim.tun.hz));
 		return done(buf, nullptr, 2);
 	}
 

@@ -1,0 +1,7 @@
+[format]
+use_tabs = true
+tab_size = 4
+fractional_tab_policy = "round-up"
+max_empty_lines = 2
+line_width = 120
+line_ending = "unix"

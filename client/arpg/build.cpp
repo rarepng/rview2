@@ -34,6 +34,7 @@ namespace {
 void arpgsim::restat() noexcept {
 	tstat s{};
 	s.maxlife = tun.plife;
+	s.asp = tun.pasp;
 	s.welem = EPHYS;
 
 	for (uint32_t n = 0; n < NNODE; ++n) {

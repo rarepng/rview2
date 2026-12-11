@@ -11,7 +11,7 @@ void arpgsim::ai() noexcept {
 
 	const bool alive = p.dstate == DALIVE;
 	const ext a = areaof(tun, live.world.scene);
-
+	const float easp = static_cast<float>(100 + tun.easp) * 0.01f;
 	for (uint32_t e = 0; e < live.cnt.nen; ++e) {
 		const uint8_t k = en.kind[e];
 		if ((tun.kind[k].flags & KINERT) != 0 || en.state[e] == ESDYING)
@@ -47,7 +47,7 @@ void arpgsim::ai() noexcept {
 						en.tz[e] = p.z;
 					}
 				} else {
-					const float step = tun.kind[k].speed * DT;
+					const float step = tun.kind[k].speed * dt * easp;
 					en.x[e] += en.fx[e] * step;
 					en.z[e] += en.fz[e] * step;
 					const float w = a.w - tun.kind[k].radius;
@@ -57,7 +57,7 @@ void arpgsim::ai() noexcept {
 				}
 				break;
 			case ESWIND:
-				en.timer[e] -= DT;
+				en.timer[e] -= dt * easp;
 				if (en.timer[e] <= 0.0f) {
 					strike(e);
 					en.state[e] = ESSTRIKE;
@@ -65,14 +65,14 @@ void arpgsim::ai() noexcept {
 				}
 				break;
 			case ESSTRIKE:
-				en.timer[e] -= DT;
+				en.timer[e] -= dt * easp;
 				if (en.timer[e] <= 0.0f) {
 					en.state[e] = ESRECOVER;
 					en.timer[e] = at.recover;
 				}
 				break;
 			case ESRECOVER:
-				en.timer[e] -= DT;
+				en.timer[e] -= dt * easp;
 				if (en.timer[e] <= 0.0f)
 					en.state[e] = alive ? ESCHASE : ESIDLE;
 				break;
@@ -111,8 +111,9 @@ void arpgsim::strike(uint32_t e) noexcept {
 		const uint32_t q = live.cnt.npr++;
 		pr.x[q] = en.x[e] + dx * off;
 		pr.z[q] = en.z[e] + dz * off;
-		pr.vx[q] = dx * at.pspeed;
-		pr.vz[q] = dz * at.pspeed;
+		const float pm = static_cast<float>(tun.projmul) * 0.01f; // not sure.. why shouldnt proj freeze?
+		pr.vx[q] = dx * at.pspeed * pm;
+		pr.vz[q] = dz * at.pspeed * pm;
 		pr.ttl[q] = at.pttl;
 		pr.dmg[q] = smore(at.dmg, stk, tun.stdmg);
 		pr.elem[q] = static_cast<uint8_t>(at.elem);

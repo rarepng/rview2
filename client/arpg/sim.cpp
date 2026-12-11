@@ -192,6 +192,12 @@ void arpg::tdefault(tuning& t) noexcept {
 	t.vrarw = {50u, 40u, 10u};
 	t.vresw = 10;
 	t.rescap = 75;
+	t.hz = arpg::HZ_STATIC;
+	t.pasp = 0;
+	t.easp = 0;
+	t.projmul = 100;
+	t.rcatch = 5;
+	t.rmin = 128;
 }
 
 
@@ -200,7 +206,7 @@ uint64_t arpg::thash(const tuning& t) noexcept {
 }
 
 
-bool arpgsim::init(const tuning& t, uint32_t f) noexcept {
+bool arpgsim::validate(const tuning& t) noexcept {
 	auto chk = [](bool ok, const char* rule) noexcept -> bool {
 		if (!ok) {
 			SDL_Log("arpgsim: tuning: %s", rule);
@@ -471,6 +477,40 @@ bool arpgsim::init(const tuning& t, uint32_t f) noexcept {
 		return false;
 	if (!chk(t.rescap >= 0 && t.rescap <= 100, "rescap in [0, 100]"))
 		return false;
+	if (!chk(t.hz >= 15u && t.hz <= 480u, "hz in [15, 480]"))
+		return false;
+	if (!chk(t.pasp >= -90 && t.pasp <= 500, "pasp in [-90, 500]"))
+		return false;
+	if (!chk(t.easp >= -90 && t.easp <= 500, "easp in [-90, 500]"))
+		return false;
+	if (!chk(t.projmul >= 10 && t.projmul <= 500, "projmul in [10, 500]"))
+		return false;
+	if (!chk(t.rcatch <= 60u, "rcatch <= 60"))
+		return false;
+	if (!chk(t.rmin >= 16u && t.rmin <= t.rstep * 256u, "rmin in [16, rstep * 256]"))
+		return false;
+	return true;
+}
+
+bool arpgsim::push_tuning(const tuning& t) noexcept {
+	if (!validate(t))
+		return false;
+	uint32_t expected = 0u;
+	if (!live_tune.pending.compare_exchange_strong(expected, 1u, std::memory_order_acq_rel, std::memory_order_acquire))
+		return false;
+	live_tune.next = t;
+	live_tune.pending.store(2u, std::memory_order_release);
+	return true;
+}
+
+bool arpgsim::init(const tuning& t, uint32_t f) noexcept {
+	if (!validate(t))
+		return false;
+	tun = t;
+	tunh = thash(t);
+	flags = f;
+	dt = 1.0f / static_cast<float>(tun.hz);
+	live_tune.pending.store(0u, std::memory_order_relaxed);
 
 	tun = t;
 	tunh = thash(t);
@@ -520,12 +560,29 @@ void arpgsim::tick(const cmd* c, uint32_t n, uint64_t) noexcept {
 		_mm_setcsr(0x1F80u);
 	}
 
+	if (live_tune.pending.load(std::memory_order_acquire) == 2u) {
+		const uint32_t cur_hz = tun.hz;
+		tun = live_tune.next;
+		tun.hz = cur_hz;
+		dt = 1.0f / static_cast<float>(tun.hz);
+		tunh = thash(tun);
+		live_tune.pending.store(0u, std::memory_order_release);
+	}
+
 	vw.nolerp = 0;
+	vw.salive = 0;
+	vw.undied = 0;
+	vw.ssteps = 0;
+	vw.stopedge = 0;
 	vw.px = live.pl.x;
 	vw.pz = live.pl.z;
 	for (uint32_t e = 0; e < live.cnt.nen; ++e) {
+		const uint8_t sid = live.en.sid[e];
 		vw.ex[e] = live.en.x[e];
 		vw.ez[e] = live.en.z[e];
+		vw.sx[sid] = live.en.x[e];
+		vw.sz[sid] = live.en.z[e];
+		vw.salive |= (uint64_t{1} << sid);
 	}
 	for (uint32_t q = 0; q < live.cnt.npr; ++q) {
 		vw.qx[q] = live.pr.x[q];
@@ -544,6 +601,7 @@ void arpgsim::tick(const cmd* c, uint32_t n, uint64_t) noexcept {
 		if (led.scrub != SCOFF) {
 			led.scrub = SCOFF;
 			led.hold = 0;
+			led.rfrac = 0;
 		}
 
 
@@ -808,8 +866,20 @@ void arpgsim::publish(snap& out) const noexcept {
 	const linst& s = led.inst[live.world.inst % NINST];
 	const bool tagged = live.world.enc != NOENC && s.tag == live.world.inst;
 	for (uint32_t e = 0; e < out.nen; ++e) {
-		out.ex0[e] = vw.ex[e];
-		out.ez0[e] = vw.ez[e];
+		const uint8_t sid = live.en.sid[e];
+		out.esid[e] = sid;
+		if (led.scrub == SCBACK) {
+			if ((vw.salive >> sid) & 1ull) {
+				out.ex0[e] = vw.sx[sid];
+				out.ez0[e] = vw.sz[sid];
+			} else {
+				out.ex0[e] = live.en.x[e];
+				out.ez0[e] = live.en.z[e];
+			}
+		} else {
+			out.ex0[e] = vw.ex[e];
+			out.ez0[e] = vw.ez[e];
+		}
 		out.ex1[e] = live.en.x[e];
 		out.ez1[e] = live.en.z[e];
 		out.efx[e] = live.en.fx[e];
@@ -817,14 +887,19 @@ void arpgsim::publish(snap& out) const noexcept {
 		out.elife[e] = live.en.life[e];
 		out.emax[e] = tun.kind[live.en.kind[e]].life;
 		out.eshield[e] = live.en.shield[e];
-		out.estacks[e] = tagged ? s.stacks[live.en.sid[e]] : uint16_t{0};
+		out.estacks[e] = tagged ? s.stacks[sid] : uint16_t{0};
 		out.ekind[e] = live.en.kind[e];
 		out.estate[e] = live.en.state[e];
 	}
-
 	for (uint32_t q = 0; q < out.npr; ++q) {
-		out.qx0[q] = vw.qx[q];
-		out.qz0[q] = vw.qz[q];
+		if (led.scrub == SCBACK && vw.ssteps > 0) {
+			const float backDt = dt * static_cast<float>(vw.ssteps);
+			out.qx0[q] = live.pr.x[q] + live.pr.vx[q] * backDt;
+			out.qz0[q] = live.pr.z[q] + live.pr.vz[q] * backDt;
+		} else {
+			out.qx0[q] = vw.qx[q];
+			out.qz0[q] = vw.qz[q];
+		}
 		out.qx1[q] = live.pr.x[q];
 		out.qz1[q] = live.pr.z[q];
 		out.qside[q] = live.pr.side[q];
@@ -853,6 +928,12 @@ void arpgsim::publish(snap& out) const noexcept {
 	out.build = live.bld;
 	out.st = st;
 	out.ps = ps;
+	out.undied = vw.undied;
+	out.anchor_x = vw.ax;
+	out.anchor_z = vw.az;
+	out.scrub_steps = vw.ssteps;
+	out.stop_edge = vw.stopedge;
+	std::memset(out.pad2, 0, sizeof(out.pad2));
 }
 
 

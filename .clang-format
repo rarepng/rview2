@@ -32,3 +32,11 @@ AlignConsecutiveMacros: false
 ReflowComments: false
 NamespaceIndentation: All
 FixNamespaceComments: false
+
+---
+Language: Json
+
+UseTab: Always
+IndentWidth: 4
+TabWidth: 4
+ColumnLimit: 100

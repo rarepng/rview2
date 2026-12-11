@@ -36,37 +36,55 @@ void arpgsim::push() noexcept {
 
 void arpgsim::scrub() noexcept {
 	ZoneScopedN("arpgscrub");
-
-	vw.nolerp = 1;
-
+	vw.ssteps = 0;
+	vw.stopedge = 0;
+	vw.undied = 0;
 	if (led.scrub == SCOFF) {
 		led.scrub = SCBACK;
 		led.hold = 0;
+		led.rfrac = 0;
 		led.stop = RSNONE;
+		vw.ax = live.pl.x;
+		vw.az = live.pl.z;
 		++led.rewinds;
 		led.hchain = hwords(hwords(led.hchain, &live, sizeof live), &evt, sizeof evt);
 		if (live.world.gained - live.world.bought - led.spent < tun.racost) {
 			led.stop = RSSAND;
 			led.scrub = SCHELD;
+			vw.stopedge = 1;
+			vw.nolerp = 1;
 			return;
 		}
 		led.spent += tun.racost;
 	}
-
-	if (led.scrub == SCHELD)
+	if (led.scrub == SCHELD) {
+		vw.nolerp = 1;
 		return;
-
+	}
 	++led.hold;
-	uint32_t n = 1 + led.hold / tun.raccel;
-	if (n > tun.rstep)
-		n = tun.rstep;
-
+	if (led.hold <= tun.rcatch) {
+		vw.nolerp = 1;
+		return;
+	}
+	const uint64_t t = led.hold - tun.rcatch;
+	const uint64_t maxRate = static_cast<uint64_t>(tun.rstep) * 256ull;
+	uint64_t rate64 = static_cast<uint64_t>(tun.rmin) + (t * 256ull) / static_cast<uint64_t>(tun.raccel);
+	if (rate64 > maxRate)
+		rate64 = maxRate;
+	led.rfrac += static_cast<uint32_t>(rate64);
+	const uint32_t n = led.rfrac >> 8;
+	led.rfrac &= 255u;
+	const uint8_t startScene = live.world.scene;
 	for (uint32_t k = 0; k < n; ++k) {
 		if (!back()) {
 			led.scrub = SCHELD;
-			return;
+			vw.stopedge = 1;
+			break;
 		}
+		++vw.ssteps;
 	}
+	const bool crossedScene = (live.world.scene != startScene);
+	vw.nolerp = (crossedScene || vw.ssteps == 0) ? 1 : 0;
 }
 
 bool arpgsim::back() noexcept {
@@ -97,9 +115,13 @@ bool arpgsim::back() noexcept {
 	if (live.world.enc != NOENC && live.world.enc == r.world.enc && live.world.inst == r.world.inst) {
 		linst& s = led.inst[live.world.inst % NINST];
 		const uint32_t m = live.cnt.nsp < r.cnt.nsp ? live.cnt.nsp : r.cnt.nsp;
-		for (uint32_t i = 0; i < m; ++i)
-			if (live.sp.state[i] == SPDEAD && r.sp.state[i] == SPALIVE && s.stacks[i] < 65535)
-				++s.stacks[i];
+		for (uint32_t i = 0; i < m; ++i) {
+			if (live.sp.state[i] == SPDEAD && r.sp.state[i] == SPALIVE) {
+				if (s.stacks[i] < 65535)
+					++s.stacks[i];
+				vw.undied |= (uint64_t{1} << i);
+			}
+		}
 	}
 
 	if (live.world.scene != r.world.scene)

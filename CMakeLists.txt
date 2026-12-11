@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 4.0)
 
+if(POLICY CMP0207)
+        cmake_policy(SET CMP0207 NEW) # windows ((\))
+endif()
+
 if(ANDROID)
     set(CMAKE_ANDROID_EXCEPTIONS ON)
     set(CMAKE_ANDROID_RTTI ON)
@@ -123,19 +127,56 @@ if(ASTYLE_EXECUTABLE)
     )
 endif()
 endif()
+
+set(EXPECTED_CLANG_FORMAT_MAJOR "23")
+set(EXPECTED_CMAKEFMT_VERSION "2.4.0")
+
+add_custom_target(format COMMENT "formatting...")
+
 find_program(CLANG_FORMAT_EXECUTABLE clang-format)
 if(CLANG_FORMAT_EXECUTABLE)
-    file(GLOB_RECURSE ALL_SOURCE_FILES 
+    execute_process(
+        COMMAND ${CLANG_FORMAT_EXECUTABLE} --version
+        OUTPUT_VARIABLE _cf_ver
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(NOT _cf_ver MATCHES "version ${EXPECTED_CLANG_FORMAT_MAJOR}\\.")
+        message(WARNING "clang-format ${EXPECTED_CLANG_FORMAT_MAJOR}.x expected, found: ${_cf_ver}")
+    endif()
+
+    file(GLOB_RECURSE ALL_SOURCE_FILES CONFIGURE_DEPENDS
         "src/*.cpp"
         "include/*.hpp"
         "mods/*.cxxm"
         "client/*.cpp"
     )
-    add_custom_target(format
+    foreach(_preset CMakePresets.json CMakeUserPresets.json)
+        if(EXISTS "${CMAKE_SOURCE_DIR}/${_preset}")
+            list(APPEND ALL_SOURCE_FILES "${CMAKE_SOURCE_DIR}/${_preset}")
+        endif()
+    endforeach()
+
+    add_custom_target(format-cpp
         COMMAND ${CLANG_FORMAT_EXECUTABLE} -i -style=file ${ALL_SOURCE_FILES}
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-        COMMENT "clang-formating..."
+        COMMENT "Running clang-format..."
     )
+    add_dependencies(format format-cpp)
+endif()
+
+find_program(CMAKEFMT_EXECUTABLE cmakefmt)
+if(CMAKEFMT_EXECUTABLE)
+    file(GLOB_RECURSE CMAKE_LOCAL_FILES CONFIGURE_DEPENDS "CMakeLocal.txt" "**/CMakeLocal.txt")
+
+    add_custom_target(format-cmake
+        COMMAND ${CMAKEFMT_EXECUTABLE}
+            --in-place
+            --required-version ${EXPECTED_CMAKEFMT_VERSION}
+            . ${CMAKE_LOCAL_FILES}
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        COMMENT "Running cmakefmt..."
+    )
+    add_dependencies(format format-cmake)
 endif()
 
 if(NOT ANDROID)
@@ -516,6 +557,9 @@ if(NOT ANDROID)
     add_executable(arpg
         "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/game.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/draw.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/view3d.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/debug_ui.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/audio.cpp"
     )
     target_compile_definitions(arpg PRIVATE SDL_MAIN_HANDLED)
     target_link_libraries(arpg PRIVATE arpgsim rview2_engine rview2_main)
@@ -800,12 +844,7 @@ add_custom_target(state
 set_property(TARGET rview2 APPEND PROPERTY ADDITIONAL_CLEAN_FILES "$<TARGET_FILE_DIR:rview2>/resources")
 set_property(TARGET rview2 APPEND PROPERTY ADDITIONAL_CLEAN_FILES "$<TARGET_FILE_DIR:rview2>/shaders")
 set_property(TARGET rview2 APPEND PROPERTY ADDITIONAL_CLEAN_FILES "$<TARGET_FILE_DIR:rview2>/boot.json")
-if(NOT ANDROID)
-install(TARGETS rview2 RUNTIME DESTINATION $<CONFIG> CONFIGURATIONS Release Distribution BleedingEdge MinSizeRel)
-install(FILES ${ALL_SHADER_SPV_FILES} DESTINATION $<CONFIG>/shaders)
-install(DIRECTORY "${PROJECT_SOURCE_DIR}/resources/" DESTINATION $<CONFIG>/resources)
-install(FILES "${PROJECT_SOURCE_DIR}/boot.json" DESTINATION $<CONFIG>)
-endif()
+
 if(ANDROID)
     set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES 
         "${CMAKE_SOURCE_DIR}/dist"
@@ -867,40 +906,63 @@ if(ANDROID)
     )
 endif()
 
+set(RVIEW2_SHIP_TARGETS rview2 arpg)
+
+if(NOT ANDROID)
+    if(UNIX AND NOT APPLE)
+        set_target_properties(${RVIEW2_SHIP_TARGETS} PROPERTIES
+            INSTALL_RPATH "$ORIGIN"
+            BUILD_WITH_INSTALL_RPATH OFF
+        )
+    endif()
+
+    install(TARGETS ${RVIEW2_SHIP_TARGETS}
+        RUNTIME_DEPENDENCY_SET rview2_runtime_deps
+        RUNTIME DESTINATION $<CONFIG>
+    )
+
+    install(FILES ${ALL_SHADER_SPV_FILES} DESTINATION $<CONFIG>/shaders)
+    install(DIRECTORY "${PROJECT_SOURCE_DIR}/resources/" DESTINATION $<CONFIG>/resources)
+    install(FILES "${PROJECT_SOURCE_DIR}/boot.json" DESTINATION $<CONFIG>)
+endif()
 
 if(WIN32)
     get_filename_component(RVIEW2_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
 
-    install(CODE "
-        if(POLICY CMP0207)
-                cmake_policy(SET CMP0207 NEW)
-        endif()
-        message(STATUS \"resolving dynamic libraries for $<TARGET_FILE_NAME:rview2>...\")
-        
-        file(GET_RUNTIME_DEPENDENCIES
-            EXECUTABLES \"\${CMAKE_INSTALL_PREFIX}/$<CONFIG>/$<TARGET_FILE_NAME:rview2>\"
-            DIRECTORIES \"${RVIEW2_BIN_DIR}\"
-            RESOLVED_DEPENDENCIES_VAR RESOLVED_DEPS
-            UNRESOLVED_DEPENDENCIES_VAR UNRESOLVED_DEPS
-            PRE_EXCLUDE_REGEXES 
-                \"api-ms-.*\"
-                \"ext-ms-.*\"
-            POST_EXCLUDE_REGEXES
-                \".*[Ss]ystem32.*\"
-                \".*[Ss]ys[Ww][Oo][Ww]64.*\"
-                \".*[Ww]in[Ss]x[Ss].*\"
-        )
-
-        foreach(DEP \${RESOLVED_DEPS})
-            get_filename_component(DEP_NAME \${DEP} NAME)
-            string(TOLOWER \${DEP_NAME} LOWER_DEP_NAME)
-            
-            if(NOT LOWER_DEP_NAME MATCHES \"^(kernel32|kernelbase|user32|msvcrt|msvcp.*|advapi32|ws2_32|shell32|setupapi|ole32|oleaut32|gdi32|imm32|version|winmm|crypt32|dbghelp|iphlpapi|vulkan-1|ntdll|combase|sechost|rpcrt4|win32u|cfgmgr32|d3d11|d3d12|dxgi)\\\\.dll$\")
-                message(STATUS \"deploying \${DEP_NAME}\")
-                file(INSTALL DESTINATION \"\${CMAKE_INSTALL_PREFIX}/$<CONFIG>\" TYPE SHARED_LIBRARY FILES \"\${DEP}\")
-            endif()
-        endforeach()
-    "
-    CONFIGURATIONS Release Distribution BleedingEdge MinSizeRel)
-    # maybe ill setup a launcher pattern
+    install(RUNTIME_DEPENDENCY_SET rview2_runtime_deps
+        DIRECTORIES "${RVIEW2_BIN_DIR}"
+        PRE_EXCLUDE_REGEXES
+            "^[Aa][Pp][Ii]-[Mm][Ss]-.*"
+            "^[Ee][Xx][Tt]-[Mm][Ss]-.*"
+        POST_EXCLUDE_REGEXES
+            ".*[/\\\\][Ss][Yy][Ss][Tt][Ee][Mm]32[/\\\\].*"
+            ".*[/\\\\][Ss][Yy][Ss][Ww][Oo][Ww]64[/\\\\].*"
+            ".*[/\\\\][Ww][Ii][Nn][Ss][Xx][Ss][/\\\\].*"
+        RUNTIME DESTINATION $<CONFIG>
+    )
+elseif(UNIX AND NOT ANDROID AND NOT APPLE)
+    install(RUNTIME_DEPENDENCY_SET rview2_runtime_deps
+        PRE_EXCLUDE_REGEXES
+            "^ld-linux.*\\.so.*"
+            "^libc\\.so.*"
+            "^libm\\.so.*"
+            "^libdl\\.so.*"
+            "^librt\\.so.*"
+            "^libpthread\\.so.*"
+            "^libresolv\\.so.*"
+            "^libvulkan\\.so.*"
+            "^libGL.*\\.so.*"
+            "^libEGL\\.so.*"
+            "^libdrm\\.so.*"
+            "^libX11.*\\.so.*"
+            "^libxcb.*\\.so.*"
+            "^libwayland-.*\\.so.*"
+            "^libxkbcommon\\.so.*"
+            "^libasound\\.so.*"
+            "^libpulse.*\\.so.*"
+            "^libpipewire.*\\.so.*"
+            "^libdbus-1\\.so.*"
+            "^libudev\\.so.*"
+        LIBRARY DESTINATION $<CONFIG>
+    )
 endif()
