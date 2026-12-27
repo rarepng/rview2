@@ -29,21 +29,21 @@ namespace {
 	};
 
 	constexpr std::array<AssetDesc, arpg3d::M_COUNT> g_manifest = {{
-		{"resources/p0.glb", 0.0f, 0.0f},  // M_HUB
-		{"resources/p0.glb", 0.0f, 0.0f},  // M_INST
-		{"resources/p0.glb", 0.40f, 0.0f}, // M_PLAYER
-		{"resources/p0.glb", 0.50f, 0.0f}, // M_ENEMY0
-		{"resources/p0.glb", 0.45f, 0.0f}, // M_ENEMY1
-		{"resources/p0.glb", 0.40f, 0.0f}, // M_ENEMY2
-		{"resources/p0.glb", 0.70f, 0.0f}, // M_ENEMY3
-		{"resources/p0.glb", 1.20f, 0.0f}, // M_ENEMY4
-		{"resources/p0.glb", 0.15f, 0.0f}, // M_PROJ_PL
-		{"resources/p0.glb", 0.20f, 0.0f}, // M_PROJ_EN
-		{"resources/p0.glb", 0.18f, 0.0f}, // M_SAND
-		{"resources/p0.glb", 0.28f, 0.0f}, // M_GEAR_WPN
-		{"resources/p0.glb", 0.28f, 0.0f}, // M_GEAR_CHEST
-		{"resources/p0.glb", 0.22f, 0.0f}, // M_GEAR_RING
-		{"resources/p0.glb", 0.35f, 0.0f}, // M_NOTABLE
+		{"resources/ren.glb", 0.0f, 0.0f},	// M_HUB
+		{"resources/ren.glb", 0.0f, 0.0f},	// M_INST
+		{"resources/ren.glb", 0.40f, 0.0f}, // M_PLAYER
+		{"resources/ren.glb", 0.50f, 0.0f}, // M_ENEMY0
+		{"resources/ren.glb", 0.45f, 0.0f}, // M_ENEMY1
+		{"resources/ren.glb", 0.40f, 0.0f}, // M_ENEMY2
+		{"resources/ren.glb", 0.70f, 0.0f}, // M_ENEMY3
+		{"resources/ren.glb", 1.20f, 0.0f}, // M_ENEMY4
+		{"resources/ren.glb", 0.15f, 0.0f}, // M_PROJ_PL
+		{"resources/ren.glb", 0.20f, 0.0f}, // M_PROJ_EN
+		{"resources/ren.glb", 0.18f, 0.0f}, // M_SAND
+		{"resources/ren.glb", 0.28f, 0.0f}, // M_GEAR_WPN
+		{"resources/ren.glb", 0.28f, 0.0f}, // M_GEAR_CHEST
+		{"resources/ren.glb", 0.22f, 0.0f}, // M_GEAR_RING
+		{"resources/ren.glb", 0.35f, 0.0f}, // M_NOTABLE
 	}};
 
 	struct UniqueAsset {

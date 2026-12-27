@@ -14,7 +14,8 @@ if (-not $NoRecurse) { $childItemParams["Recurse"] = $true }
 
 try {
     $files = Get-ChildItem @childItemParams -ErrorAction Stop
-} catch {
+}
+catch {
     Write-Error "No .class files found."
     exit
 }
@@ -30,8 +31,8 @@ $classes = [System.Collections.Generic.HashSet[string]]::new()
 $relationships = [System.Collections.Generic.HashSet[string]]::new()
 
 $reClassStart = '^Class\s+(.+)$'
-$reBaseStart  = '^\s+base types:\s*$'
-$reInherited  = '^\s{4,}(.+)$'
+$reBaseStart = '^\s+base types:\s*$'
+$reInherited = '^\s{4,}(.+)$'
 
 foreach ($file in $files) {
     $lines = Get-Content $file.FullName

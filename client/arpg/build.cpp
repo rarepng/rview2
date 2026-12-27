@@ -1,4 +1,6 @@
 #include <client/arpg/sim.hpp>
+#include <algorithm>
+#include <numeric>
 
 using namespace arpg;
 
@@ -179,5 +181,112 @@ void arpgsim::vroll() noexcept {
 			return;
 		live.bag.stock[k] = h;
 		live.bag.price[k] = static_cast<int32_t>(static_cast<int64_t>(tun.vprice[rar]) * (100 + dev - tun.vdev) / 100);
+	}
+}
+
+bool arpgsim::cheat(const cmd& c) noexcept {
+	if (!(led.cheat & CHALLOW))
+		return false;
+
+	tplayer& p = live.pl;
+	switch (static_cast<cheatop>(c.arg)) {
+		case cheatop::sand: {
+			const int64_t have = live.world.gained - live.world.bought - led.spent;
+			const int64_t v = static_cast<int64_t>(bootget(c));
+			const int64_t want = std::clamp(c.ref != 0 ? std::saturating_add(have, v) : v, int64_t{0}, CHSANDMAX);
+			led.spent = live.world.gained - live.world.bought - want;
+			return true;
+		}
+		case cheatop::xp:
+			p.xp = std::saturating_add(p.xp, c.ref);
+			while (p.level < NLEVEL && p.xp >= tun.lvlxp[p.level]) {
+				++p.level;
+				p.points = std::saturating_add<uint8_t>(p.points, 1);
+			}
+			return true;
+		case cheatop::points:
+			p.points = std::saturating_cast<uint8_t>(std::saturating_add<uint32_t>(p.points, c.ref));
+			return true;
+		case cheatop::life:
+			if (static_cast<int32_t>(c.ref) > 0) {
+				p.life = static_cast<int32_t>(c.ref);
+				p.dstate = DALIVE;
+				p.deadt = 0.0f;
+			} else if (p.dstate == DALIVE) {
+				p.life = 0;
+				p.dstate = DHELD;
+				p.moving = 0;
+				++led.pdeaths;
+			}
+			return true;
+		case cheatop::mode: {
+			const uint32_t m = c.ref & (CHGOD | CHONEHIT);
+			led.cheat = static_cast<uint8_t>((led.cheat & ~m) | (c.ref >> 8 & m));
+			return true;
+		}
+		case cheatop::item: {
+			chitem it = chget(c);
+			if (it.base > BRING || it.rar > RRARE)
+				return false;
+			uint32_t* at = nullptr;
+			if (it.to < NINV) {
+				at = &live.bag.inv[it.to];
+			} else if (it.to >= CHEQ && it.to < CHEQ + 4) {
+				at = &live.bag.eq[it.to - CHEQ];
+				it.base = eqbase(it.to - CHEQ);
+			} else if (it.to == CHNEW) {
+				const auto f = std::ranges::find(live.bag.inv, 0u);
+				if (f == live.bag.inv.end())
+					return false;
+				at = &*f;
+			} else {
+				return false;
+			}
+			uint32_t h = *at;
+			if (h == 0 || live.it.gen[hslot(h)] != hgen(h)) {
+				h = mkitem(0, it.rar, it.base, 0u);
+				if (h == 0)
+					return false;
+				*at = h;
+			}
+			const uint32_t s = hslot(h);
+			const uint32_t n = it.naff < 4 ? it.naff : 4u;
+			live.it.base[s] = it.base;
+			live.it.rar[s] = it.rar;
+			live.it.flags[s] = static_cast<uint8_t>((it.note ? INOTE : 0) | (it.base == BWEAPON ? it.elem : 0));
+			live.it.naff[s] = static_cast<uint8_t>(n);
+			for (uint32_t j = 0; j < 4; ++j) {
+				live.it.akind[s * 4 + j] = j < n ? it.akind[j] : ANONE;
+				live.it.aval[s * 4 + j] = j < n ? it.aval[j] : int16_t{0};
+			}
+			return true;
+		}
+		case cheatop::clearinv:
+			for (uint32_t& h : live.bag.inv) {
+				ifree(h);
+				h = 0;
+			}
+			return true;
+		case cheatop::killall:
+			if (live.world.scene != SINST)
+				return false;
+			for (uint32_t e = 0; e < live.cnt.nen; ++e)
+				live.en.state[e] = ESDYING;
+			deaths();
+			return true;
+		case cheatop::quests:
+			live.world.quests = static_cast<uint8_t>(live.world.quests | QKILLS | QDOG);
+			return true;
+		case cheatop::restock:
+			vroll();
+			return true;
+		case cheatop::respec:
+			p.points = std::saturating_cast<uint8_t>(p.points + live.bld.norder);
+			live.bld.tree = 0;
+			live.bld.norder = 0;
+			live.bld.order = {};
+			return true;
+		default:
+			return false;
 	}
 }

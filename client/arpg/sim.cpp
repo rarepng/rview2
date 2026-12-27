@@ -25,7 +25,7 @@ namespace {
 		"a destroy command was rejected",
 		"an equip command was rejected",
 		"an unequip command was rejected",
-		"a command of kind 13 was rejected",
+		"a cheat command was rejected",
 		"a command of kind 14 was rejected",
 		"a command of kind 15 or above was rejected",
 	};
@@ -653,6 +653,7 @@ void arpgsim::apply(const cmd& c) noexcept {
 		if (static_cast<ckind>(c.kind) == ckind::boot) {
 			led.seed = c.ref;
 			led.tunehash = bootget(c);
+			led.cheat = static_cast<uint8_t>(c.arg & CHALLOW);
 			led.booted = 1;
 			if (led.tunehash != tunh) [[unlikely]] {
 				led.tunebad = 1;
@@ -707,6 +708,9 @@ void arpgsim::apply(const cmd& c) noexcept {
 				break;
 			case ckind::unequip:
 				ok = unequip(c.arg);
+				break;
+			case ckind::cheat:
+				ok = cheat(c);
 				break;
 			default:
 				break;
@@ -847,6 +851,7 @@ void arpgsim::publish(snap& out) const noexcept {
 	out.nolerp = vw.nolerp;
 	out.scrub = led.scrub;
 	out.stop = led.stop;
+	out.cheat = led.cheat;
 	out.depth = led.depth;
 	out.wtick = static_cast<uint32_t>(live.world.wtick);
 

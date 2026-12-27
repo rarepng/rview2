@@ -4,10 +4,8 @@
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
+#include <utility>
 #include <atomic>
-
-
-
 
 namespace arpg {
 
@@ -45,7 +43,7 @@ namespace arpg {
 	static_assert(NHKIND <= 32, "the hazard kinds a kind draws from are bits of a u32");
 
 
-	enum struct ckind : uint8_t { none = 0, boot, input, portal, close, accept, alloc, unalloc, wish, buy, destroy, equip, unequip, count };
+	enum struct ckind : uint8_t { none = 0, boot, input, portal, close, accept, alloc, unalloc, wish, buy, destroy, equip, unequip, cheat, count };
 
 
 	inline constexpr uint8_t HMOVE = 1;
@@ -93,7 +91,75 @@ namespace arpg {
 	static_assert(sizeof(cmd) == 16 && offsetof(cmd, mx) == 4 && offsetof(cmd, ref) == 12,
 				  "command 0 of a journal is boot at byte 48: byte 52 is the tuning hash's low byte, byte 63 the seed's top byte");
 
+	enum struct cheatop : uint8_t { sand, xp, points, life, mode, item, clearinv, killall, quests, restock, respec, count };
 
+	inline constexpr uint8_t CHALLOW = 1, CHGOD = 2, CHONEHIT = 4;
+	inline constexpr uint8_t CHEQ = 64, CHNEW = 127;
+	inline constexpr int64_t CHSANDMAX = 1'000'000'000'000;
+
+	struct chitem {
+		uint8_t to = CHNEW;
+		uint8_t base = BWEAPON;
+		uint8_t rar = RRARE;
+		uint8_t elem = EPHYS;
+		uint8_t note = 0;
+		uint8_t naff = 0;
+		std::array<uint8_t, 4> akind{};
+		std::array<int16_t, 4> aval{};
+
+		friend constexpr bool operator==(const chitem&, const chitem&) = default;
+	};
+
+	inline constexpr cmd chcmd(cheatop op, uint32_t ref = 0) noexcept {
+		cmd c{};
+		c.kind = std::to_underlying(ckind::cheat);
+		c.arg = std::to_underlying(op);
+		c.ref = ref;
+		return c;
+	}
+
+	inline constexpr cmd chput(const chitem& i) noexcept {
+		uint32_t r = (i.to & 127u) | (i.base & 3u) << 7 | (i.rar & 3u) << 9 | (i.elem & 3u) << 11 | (i.note & 1u) << 13 | (i.naff & 7u) << 14;
+		for (uint32_t j = 0; j < 4; ++j)
+			r |= (i.akind[j] & 7u) << (17 + 3 * j);
+		cmd c = chcmd(cheatop::item, r);
+		c.mx = i.aval[0];
+		c.mz = i.aval[1];
+		c.ax = i.aval[2];
+		c.az = i.aval[3];
+		return c;
+	}
+
+	inline constexpr chitem chget(const cmd& c) noexcept {
+		const uint32_t r = c.ref;
+		chitem i{};
+		i.to = static_cast<uint8_t>(r & 127u);
+		i.base = static_cast<uint8_t>(r >> 7 & 3u);
+		i.rar = static_cast<uint8_t>(r >> 9 & 3u);
+		i.elem = static_cast<uint8_t>(r >> 11 & 3u);
+		i.note = static_cast<uint8_t>(r >> 13 & 1u);
+		i.naff = static_cast<uint8_t>(r >> 14 & 7u);
+		for (uint32_t j = 0; j < 4; ++j)
+			i.akind[j] = static_cast<uint8_t>(r >> (17 + 3 * j) & 7u);
+		i.aval = {c.mx, c.mz, c.ax, c.az};
+		return i;
+	}
+
+	static_assert(NINV <= CHEQ && CHEQ + 4 <= CHNEW && NAFF <= 8, "chitem: a 7-bit target and 3-bit affix kinds");
+	static_assert(
+		[] {
+			chitem i{};
+			i.to = static_cast<uint8_t>(CHEQ + 3);
+			i.base = BRING;
+			i.rar = RMAGIC;
+			i.elem = ELIGHT;
+			i.note = 1;
+			i.naff = 4;
+			i.akind = {ALIFE, 7, ASPEED, ALIGHT};
+			i.aval = {-32768, 32767, -1, 12};
+			return chget(chput(i)) == i;
+		}(),
+		"a chitem comes back from its command unchanged");
 
 	struct tkind {
 		int32_t life;
@@ -213,23 +279,18 @@ namespace arpg {
 	static_assert(sizeof(tkind) == 32 && sizeof(tpoint) == 20 && sizeof(tenc) == 1284, "tuning rows: 4-byte fields only");
 	static_assert(sizeof(tattack) == 48 && sizeof(taffix) == 12 && sizeof(thkind) == 32 && sizeof(tnode) == 32, "tuning rows: 4-byte fields only");
 	static_assert(sizeof(tuning) == 7464 && sizeof(tuning) % 8 == 0, "tuning: 4-byte fields only, hashed in 8-byte words");
-#define ARPG_TSCALAR(F, I, U)                                                                                                                        \
-	F(hubw)                                                                                                                                          \
-	F(hubd)                                                                                                                                          \
-	F(hubx)                                                                                                                                          \
-	F(hubz)                                                                                                                                          \
-	F(insw)                                                                                                                                          \
-	F(insd)                                                                                                                                          \
-	F(insx) F(insz) I(plife) F(pspeed) F(pradius) F(parrive) F(shotcd) F(shotspeed) F(shotttl) F(shotradius) I(shotdmg) U(shotn) F(spreadc)          \
-		F(spreads) F(conecd) F(conerange) F(conecos) I(conedmg) F(preach) F(freach) F(deadt) U(sanddev) I(racost) I(rdcost) U(rdouble) U(raccel)     \
-			U(rstep) U(rdrain) I(stlife) I(stdmg) I(wpenv) I(wdownv) I(wishx) U(vper) U(nstock) U(vdev) U(vresw) I(rescap) U(hz) I(pasp) I(easp)     \
-				I(projmul) U(rcatch) U(rmin)
+	// clang-format off
+#define ARPG_TSCALAR(F, I, U) F(hubw) F(hubd) F(hubx) F(hubz) F(insw) F(insd) F(insx) F(insz) I(plife) F(pspeed) F(pradius) F(parrive) F(shotcd)	\
+	F(shotspeed) F(shotttl) F(shotradius) I(shotdmg) U(shotn) F(spreadc) F(spreads) F(conecd) F(conerange) F(conecos) I(conedmg) F(preach)			\
+	F(freach) F(deadt) U(sanddev) I(racost) I(rdcost) U(rdouble) U(raccel) U(rstep) U(rdrain) I(stlife) I(stdmg) I(wpenv) I(wdownv) I(wishx)		\
+	U(vper) U(nstock) U(vdev) U(vresw) I(rescap) U(hz) I(pasp) I(easp) I(projmul) U(rcatch) U(rmin)
 #define ARPG_TKIND(F, I, U) I(life) F(radius) F(speed) I(xp) I(sand) F(gearp) U(flags) I(x)
 #define ARPG_TPOINT(F, I, U) U(kind) F(x) F(z) F(delay) F(respawn)
 #define ARPG_TATTACK(F, I, U) F(aggro) F(range) F(windup) F(strike) F(recover) F(arc) F(pspeed) F(pttl) F(pradius) I(dmg) U(elem)
 #define ARPG_TAFFIX(F, I, U) U(weight) I(lo) I(hi)
 #define ARPG_THKIND(F, I, U) U(shape) U(place) U(elem) I(dmg) F(tele) F(a) F(b)
 #define ARPG_TNODE(F, I, U) U(kind) U(stat) I(value) U(stat2) I(value2) U(nbr) F(ux) F(uy)
+	// clang-format on
 
 
 #define ARPG_TCF(n) static_assert(std::is_same_v<decltype(ARPG_TCS::n), float>, #n ": a float field");
@@ -462,7 +523,8 @@ namespace arpg {
 		uint8_t tunebad;
 		uint8_t scrub;
 		uint8_t stop;
-		uint8_t pad[4];
+		uint8_t cheat;
+		uint8_t pad[3];
 		linput in;
 		std::array<linst, NINST> inst;
 	};
@@ -521,7 +583,7 @@ namespace arpg {
 		uint32_t nen, npr, nhz, nnote, glive;
 		uint16_t lastseq;
 		uint8_t scene, enc, quests, level, points, nolerp, dstate, scrub, stop;
-		uint8_t pad;
+		uint8_t cheat;
 		uint32_t depth;
 		uint32_t wtick;
 
@@ -812,6 +874,7 @@ struct arpgsim {
 	bool equip(uint8_t g, uint32_t h) noexcept;
 	bool unequip(uint8_t g) noexcept;
 	void vroll() noexcept;
+	[[gnu::cold]] bool cheat(const cmd& c) noexcept;
 
 	arpg::tuning tun{};
 	uint64_t tunh = 0;

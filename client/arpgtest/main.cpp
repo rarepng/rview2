@@ -14,7 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <client/argptest/analyze.hpp>
+#include <client/arpgtest/analyze.hpp>
 
 // arpg sim:
 //   arpgtest --record a.rvj --ticks 7200 --bot 1

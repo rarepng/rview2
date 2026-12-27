@@ -1477,7 +1477,7 @@ void vkrenderer::sdlevent(rvkbucket& mvkobjs, const SDL_Event& e) {
 
 	client::event(mvkobjs, e);
 }
-// 1. MUST use && to avoid copy-constructor deleted errors
+// && to avoid copy-constructor deleted errors
 void vkrenderer::commitspawn(rvkbucket& mvkobjs, VkCommandBuffer c, model_manager::StagingModelData&& drop) {
 	gm.lspawn(drop.loadID);
 	if (mvkobjs.transferQidx != mvkobjs.graphicsQidx) {
@@ -1928,7 +1928,7 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 
-	double tick = static_cast<double>(SDL_GetTicks()) / 1000.0;
+	double tick = static_cast<double>(SDL_GetTicksNS()) / 1e9;
 	rview::core::tickdiff = tick - vkrenderer::mlasttick;
 	rview::core::frametime = mframetimer.stop();
 	mframetimer.start();

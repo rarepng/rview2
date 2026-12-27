@@ -45,7 +45,7 @@ function Read-Reports([string[]] $Patterns) {
         }
     }
     if ($list.Count -eq 0) { throw "no reports match: $($Patterns -join ', ')" }
-    return ,$list
+    return , $list
 }
 
 function Get-Field($Data, [string] $Dotted) {

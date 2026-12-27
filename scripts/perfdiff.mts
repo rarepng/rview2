@@ -7,7 +7,7 @@ import { argv, exit, stderr, stdout } from "node:process";
 // and prints an aligned metric / A / B / %diff table to stdout.
 //
 // Usage:
-//   pnpm dlx tsx tools/perfdiff.mts --a A1.json [A2.json ...] --b B1.json [B2.json ...]
+//   node tools/perfdiff.mts --a A1.json [A2.json ...] --b B1.json [B2.json ...]
 //
 // Behavior & caveats:
 //   - Hard-fails (exit 1) if any report is missing or differs on:
@@ -102,7 +102,7 @@ const parseArgs = (raw: readonly string[]): CliArgs | string => {
 
   if (state.error !== undefined) return state.error;
   if (state.a.length === 0 || state.b.length === 0) {
-    return "Usage: pnpm dlx tsx tools/perfdiff.mts --a A1.json [A2.json ...] --b B1.json [B2.json ...]";
+    return "Usage: node tools/perfdiff.mts --a A1.json [A2.json ...] --b B1.json [B2.json ...]";
   }
   return { a: state.a, b: state.b };
 };

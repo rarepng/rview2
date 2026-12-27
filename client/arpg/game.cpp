@@ -32,6 +32,7 @@ namespace {
 	constexpr SDL_Keycode kshop = SDLK_V;
 	constexpr SDL_Keycode kquit = SDLK_ESCAPE;
 	constexpr SDL_Keycode kdebug = SDLK_F1;
+	constexpr SDL_Keycode kcheat = SDLK_F2;
 
 	constexpr uint8_t encdummy = 0;
 	constexpr uint8_t encwave = 2;
@@ -72,6 +73,7 @@ namespace {
 	float galpha = 1.0f;
 	arpgui::shown gshown{};
 	arpgui::DebugUiState gdebug{};
+	arpgui::cheatui gcheat{};
 	arpg3d::ViewConfig gviewcfg{};
 	uint64_t glastTick = UINT64_MAX;
 	uint64_t glastFrameNs = 0;
@@ -140,7 +142,7 @@ void client::boot(rvkbucket& mvkobjs) {
 void client::event(rvkbucket& mvkobjs, const SDL_Event& e) {
 	switch (e.type) {
 		case SDL_EVENT_KEY_DOWN:
-			if (e.key.repeat)
+			if (e.key.repeat || ImGui::GetIO().WantTextInput)
 				break;
 
 			switch (e.key.key) {
@@ -198,6 +200,10 @@ void client::event(rvkbucket& mvkobjs, const SDL_Event& e) {
 
 				case kdebug:
 					gdebug.open = !gdebug.open;
+					break;
+
+				case kcheat:
+					gcheat.open = !gcheat.open;
 					break;
 
 				default:
@@ -266,6 +272,7 @@ void client::frame(rvkbucket& mvkobjs) {
 
 		arpg::cmd cmd{};
 		cmd.kind = static_cast<uint8_t>(arpg::ckind::boot);
+		cmd.arg = arpg::CHALLOW;
 		cmd.ref = static_cast<uint32_t>(SDL_GetPerformanceCounter());
 		arpg::bootput(cmd, gsim.tunh);
 		pushcmd(cmd);
@@ -390,6 +397,7 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 
 		arpgui::asks a{};
 		arpgui::panels(gsnap->s, gtun, gshown, a);
+		arpgui::cheats(gsnap->s, gtun, gcheat, a);
 		// different from normal debug ui this is for cheating :)
 		if (arpgui::debug_ui(gdebug, gsim, gsimrt, gtun, gviewcfg)) {
 			if (restartsim(gdebug.edit))

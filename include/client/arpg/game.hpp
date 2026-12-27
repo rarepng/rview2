@@ -29,4 +29,14 @@ namespace arpgui {
 
 	void panels(const arpg::snap& s, const arpg::tuning& tun, const shown& w, asks& out) noexcept;
 
+	struct cheatui {
+		bool open = false;
+		long long sand = 10000;
+		uint32_t xp = 1000;
+		int32_t life = 1;
+		arpg::chitem item{};
+	};
+
+	void cheats(const arpg::snap& s, const arpg::tuning& tun, cheatui& st, asks& out) noexcept;
+
 }

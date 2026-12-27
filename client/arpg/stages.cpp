@@ -142,6 +142,10 @@ void arpgsim::cone() noexcept {
 }
 
 void arpgsim::hurt(uint32_t e, int32_t dmg, uint8_t elem) noexcept {
+	if (led.cheat & CHONEHIT) [[unlikely]] {
+		live.en.state[e] = ESDYING;
+		return;
+	}
 	dmg = sless(dmg, led.inst[live.world.inst % NINST].stacks[live.en.sid[e]], tun.stlife);
 	dmg = resist(dmg, rpen(tun.eres[live.en.kind[e]][elem], ps.pen[elem]));
 	tenemy& en = live.en;

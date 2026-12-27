@@ -100,19 +100,7 @@ set(CMAKE_MAP_IMPORTED_CONFIG_MERMAID Debug Release "")
 
 set(submodules_path ${PROJECT_SOURCE_DIR}/sub)
 
-if(NOT ANDROID)
-	find_program(ASTYLE_EXECUTABLE astyle)
-	if(ASTYLE_EXECUTABLE)
-		file(GLOB_RECURSE ALL_SOURCE_FILES "src/*.cpp" "include/*.hpp" "mods/*.cxxm")
-		add_custom_target(
-			astyleformat
-			COMMAND ${ASTYLE_EXECUTABLE} --options=${CMAKE_SOURCE_DIR}/.astylerc ${ALL_SOURCE_FILES}
-			WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-			COMMENT "astyling...")
-	endif()
-endif()
-
-set(EXPECTED_CLANG_FORMAT_MAJOR "23")
+set(EXPECTED_CLANG_FORMAT_MAJOR "24")
 set(EXPECTED_CMAKEFMT_VERSION "2.4.0")
 
 add_custom_target(format COMMENT "formatting...")

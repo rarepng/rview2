@@ -138,7 +138,7 @@ void arpgsim::strike(uint32_t e) noexcept {
 
 void arpgsim::phurt(int32_t dmg, uint8_t elem) noexcept {
 	tplayer& p = live.pl;
-	if (p.dstate != DALIVE)
+	if (p.dstate != DALIVE || (led.cheat & CHGOD) != 0)
 		return;
 
 	if (elem != EPHYS)
