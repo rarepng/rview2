@@ -340,7 +340,7 @@ namespace vkwind {
 				accumulator -= fixed_dt;
 			}
 
-			if (!vkrenderer::draw(mvkobjs)) {
+			if (!vkrenderer::draw<true>(mvkobjs)) {
 				break;
 			}
 

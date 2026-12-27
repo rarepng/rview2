@@ -344,7 +344,6 @@ namespace rview {
 			constexpr bool is_x86_64 = false;
 #endif
 
-			constexpr bool headless = RVIEW_HEADLESS;
 			// constexpr const char* ext_memory_win32 = "VK_KHR_external_memory_win32";
 		};
 	};
@@ -453,9 +452,12 @@ struct alignas(64) rwind {
 	std::vector<VkImage> schainimgs;
 	std::vector<VkImageView> schainimgviews;
 
+	bool fullscreen{false};
+};
+
+struct alignas(64) rtarget {
 	int width{0};
 	int height{0};
-	bool fullscreen{false};
 	bool mshutdown{false};
 
 	VkImage rddepthimage = VK_NULL_HANDLE;
@@ -476,6 +478,17 @@ struct alignas(64) rwind {
 		uint32_t width = 1920;
 		uint32_t height = 1080;
 	} obs_target;
+
+	VkExtent2D ext{};
+	VkFormat cformat{VK_FORMAT_UNDEFINED};
+	bool feed{false};
+};
+
+struct rpic {
+	VkImage img;
+	VkImageView view;
+	VkExtent2D ext;
+	VkImageLayout last;
 };
 
 
@@ -505,7 +518,7 @@ struct alignas(64) rframe {
 };
 // idk
 // static_assert(sizeof(vkpushconstants) == 128, "Struct size mismatch!");
-struct alignas(64) rvkbucket : public rdev, public rwind, public rframe {
+struct alignas(64) rvkbucket : public rdev, public rwind, public rtarget, public rframe {
 	// no more bucket
 };
 

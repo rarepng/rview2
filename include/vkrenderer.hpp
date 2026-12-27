@@ -144,7 +144,7 @@ namespace vkrenderer {
 	void immediate_submit(rvkbucket& mvkobjs, std::function<void(VkCommandBuffer cbuffer)>&& fn);
 	bool init(rvkbucket& mvkobjs);
 	void setsize(rvkbucket& mvkobjs, unsigned int w, unsigned int h);
-	bool draw(rvkbucket& mvkobjs);
+	template <bool W> bool draw(rvkbucket& mvkobjs);
 	void cleanup(rvkbucket& mvkobjs);
 	void handleclick();
 	void handlemouse(double x, double y);

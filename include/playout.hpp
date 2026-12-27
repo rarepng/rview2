@@ -17,7 +17,7 @@ namespace playout {
 						 skinnedpline,
 						 VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
 						 std::vector<std::string_view>{"shaders/vx.spv", "shaders/px.spv"},
-						 objs.schain.image_format,
+						 objs.cformat,
 						 objs.rddepthformat))
 			return false;
 
@@ -26,7 +26,7 @@ namespace playout {
 						 skinnedplineuint,
 						 VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
 						 std::vector<std::string_view>{"shaders/vx.spv", "shaders/px.spv"},
-						 objs.schain.image_format,
+						 objs.cformat,
 						 objs.rddepthformat))
 			return false;
 

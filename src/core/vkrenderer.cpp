@@ -317,9 +317,6 @@ static uint64_t g_lastVmemSample = 0;
 bool vkrenderer::init(rvkbucket& mvkobjs) {
 	std::srand(static_cast<int>(time(NULL)));
 
-	if (!mvkobjs.wind)
-		return false;
-
 	// if (!std::apply(
 	// [](auto &&...f) {
 	// return (... && f());
@@ -378,7 +375,7 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 		}
 	}
 
-	if (!createswapchain(mvkobjs))
+	if (mvkobjs.wind && !createswapchain(mvkobjs))
 		return false;
 
 	if (!createdepthbuffer(mvkobjs))
@@ -435,7 +432,7 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 	if (!initglobalidrectUNINDEXED(mvkobjs))
 		return false;
 
-	if (!create_obs_target(mvkobjs))
+	if (mvkobjs.feed && !create_obs_target(mvkobjs))
 		return false;
 
 	vkDeviceWaitIdle(mvkobjs.vkdevice.device);
@@ -443,14 +440,16 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 
 
 
-	mvkobjs.height = mvkobjs.schain.extent.height;
-	mvkobjs.width = mvkobjs.schain.extent.width;
+	mvkobjs.height = mvkobjs.ext.height;
+	mvkobjs.width = mvkobjs.ext.width;
 
-	if (initui(mvkobjs)) {
-		ImGuiIO& io = ImGui::GetIO();
-		io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
-	} else
-		return false;
+	if (mvkobjs.wind) {
+		if (initui(mvkobjs)) {
+			ImGuiIO& io = ImGui::GetIO();
+			io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+		} else
+			return false;
+	}
 
 	mframetimer.start();
 
@@ -775,8 +774,10 @@ bool vkrenderer::initvma(rvkbucket& mvkobjs) {
 bool vkrenderer::getqueue(rvkbucket& mvkobjs) {
 	mvkobjs.graphicsQ = mvkobjs.vkdevice.get_queue(vkb::QueueType::graphics).value();
 	mvkobjs.graphicsQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::graphics).value();
-	mvkobjs.presentQ = mvkobjs.vkdevice.get_queue(vkb::QueueType::present).value();
-	mvkobjs.presentQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::present).value();
+	if (mvkobjs.surface) {
+		mvkobjs.presentQ = mvkobjs.vkdevice.get_queue(vkb::QueueType::present).value();
+		mvkobjs.presentQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::present).value();
+	}
 	mvkobjs.computeQ = mvkobjs.vkdevice.get_queue(vkb::QueueType::compute).value();
 	mvkobjs.computeQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::compute).value();
 	auto transfer_queue_ret = mvkobjs.vkdevice.get_queue(vkb::QueueType::transfer);
@@ -792,7 +793,7 @@ bool vkrenderer::getqueue(rvkbucket& mvkobjs) {
 	return true;
 }
 bool vkrenderer::createdepthbuffer(rvkbucket& mvkobjs) {
-	VkExtent3D depthimageextent = {mvkobjs.schain.extent.width, mvkobjs.schain.extent.height, 1};
+	VkExtent3D depthimageextent = {mvkobjs.ext.width, mvkobjs.ext.height, 1};
 
 	if constexpr (rview::core::platform::is_android) {
 		VkFormat depth_formats[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D16_UNORM};
@@ -873,6 +874,8 @@ bool vkrenderer::createswapchain(rvkbucket& mvkobjs) {
 	mvkobjs.schain = swapchainbuilret.value();
 	mvkobjs.schainimgs = mvkobjs.schain.get_images().value();
 	mvkobjs.schainimgviews = mvkobjs.schain.get_image_views().value();
+	mvkobjs.ext = mvkobjs.schain.extent;
+	mvkobjs.cformat = mvkobjs.schain.image_format;
 	return true;
 }
 bool vkrenderer::recreateswapchain(rvkbucket& mvkobjs) {
@@ -1037,7 +1040,8 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 		SDL_Event e;
 
 		while (SDL_PollEvent(&e)) {
-			ImGui_ImplSDL3_ProcessEvent(&e); // main thread NEVER help.
+			if (mvkobjs.wind)
+				ImGui_ImplSDL3_ProcessEvent(&e); // main thread NEVER help.
 		}
 
 		// gjobs.hexec(); // idk if this was a good idea..
@@ -1054,7 +1058,9 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 		TracyVkDestroy(rdebug::tracyCTX);
 	}
 
-	ui::cleanup(mvkobjs);
+	if (mvkobjs.wind)
+		ui::cleanup(mvkobjs);
+
 	vksyncobjects::cleanup(mvkobjs);
 
 	for (auto& x : mvkobjs.dpools)
@@ -1848,7 +1854,7 @@ void flush_staging_and_resume(VkCommandBuffer& cmd, VkQueue queue, StagingBelt& 
 	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 	vkBeginCommandBuffer(cmd, &beginInfo);
 }
-bool vkrenderer::draw(rvkbucket& mvkobjs) {
+template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	ZoneScoped;
 	mscope mfs;
 	static size_t faketick{0};
@@ -1856,7 +1862,7 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	if (faketick % 2000 == 0)
 		jdump();
 
-	if constexpr (rview::core::platform::is_android) {
+	if constexpr (W && rview::core::platform::is_android) {
 		if (!mvkobjs.surface || !mvkobjs.schain.swapchain) {
 			SDL_Event e;
 			while (SDL_PollEvent(&e)) {
@@ -1895,9 +1901,6 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	// good spot as any
 	mvkobjs.sbelts[rview::core::currentFrame].reset();
 
-	if (vkResetFences(mvkobjs.vkdevice.device, 1, &mvkobjs.fencez.at(rview::core::currentFrame)) != VK_SUCCESS)
-		return false;
-
 	//temp
 	mvkobjs.deletionQ.flush();
 
@@ -1934,38 +1937,41 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	mframetimer.start();
 
 	uint32_t imgidx = 0;
-	gm.stage(mstage::acquire);
-	VkResult res = vkAcquireNextImageKHR(
-		mvkobjs.vkdevice.device, mvkobjs.schain.swapchain, UINT64_MAX, mvkobjs.semaphorez[0][rview::core::currentFrame], VK_NULL_HANDLE, &imgidx);
 
-	if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_ERROR_SURFACE_LOST_KHR) {
-		if constexpr (rview::core::platform::is_android) {
-			if (res == VK_ERROR_SURFACE_LOST_KHR) {
-				vkb::destroy_surface(mvkobjs.inst.instance, mvkobjs.surface);
-				mvkobjs.surface = VK_NULL_HANDLE;
+	if constexpr (W) {
+		if (mvkobjs.schain.extent.width == 0 || mvkobjs.schain.extent.height == 0)
+			return true;
 
-				SDL_Event push_min;
-				push_min.type = SDL_EVENT_WINDOW_MINIMIZED;
-				SDL_PushEvent(&push_min);
-				return true;
+		gm.stage(mstage::acquire);
+		const VkResult res = vkAcquireNextImageKHR(
+			mvkobjs.vkdevice.device, mvkobjs.schain.swapchain, UINT64_MAX, mvkobjs.semaphorez[0][rview::core::currentFrame], VK_NULL_HANDLE, &imgidx);
+
+		if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_ERROR_SURFACE_LOST_KHR) {
+			if constexpr (rview::core::platform::is_android) {
+				if (res == VK_ERROR_SURFACE_LOST_KHR) {
+					vkb::destroy_surface(mvkobjs.inst.instance, mvkobjs.surface);
+					mvkobjs.surface = VK_NULL_HANDLE;
+
+					SDL_Event push_min;
+					push_min.type = SDL_EVENT_WINDOW_MINIMIZED;
+					SDL_PushEvent(&push_min);
+					return true;
+				}
+			}
+			return recreateswapchain(mvkobjs);
+		} else {
+			if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) {
+				return false;
 			}
 		}
-		return recreateswapchain(mvkobjs);
-	} else {
-		if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) {
-			return false;
-		}
 	}
-
-
-	if (mvkobjs.schain.extent.width == 0 || mvkobjs.schain.extent.height == 0)
-		return true;
 
 	gm.stage(mstage::events);
 	SDL_Event e;
 
 	while (SDL_PollEvent(&e)) {
-		ImGui_ImplSDL3_ProcessEvent(&e);
+		if constexpr (W)
+			ImGui_ImplSDL3_ProcessEvent(&e);
 		sdlevent(mvkobjs, e);
 	}
 
@@ -2308,14 +2314,21 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vmaUnmapMemory(mvkobjs.alloc, rview::core::globalCameraUBO[rview::core::currentFrame].alloc);
 	}
 
-	if constexpr (rview::core::platform::is_windows)
-		std::call_once(obswrite, [&]() { vkrenderer::write_obs(mvkobjs); });
+	if constexpr (W && rview::core::platform::is_windows) {
+		if (mvkobjs.feed)
+			std::call_once(obswrite, [&]() { vkrenderer::write_obs(mvkobjs); });
+	}
 
 
-
+	const rpic pic = [&] {
+		if constexpr (W)
+			return rpic{mvkobjs.schainimgs.at(imgidx), mvkobjs.schainimgviews.at(imgidx), mvkobjs.schain.extent, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
+		else
+			return rpic{mvkobjs.obs_target.img, mvkobjs.obs_target.view, mvkobjs.ext, VK_IMAGE_LAYOUT_GENERAL};
+	}();
 
 	// let that sync in
-	currentgraph.add_pass([&mvkobjs, c, imgidx] {
+	currentgraph.add_pass([&mvkobjs, &pic, c] {
 		if constexpr (rdebug::has_tracy) {
 			TracyVkZone(rdebug::tracyCTX, c, "syncs");
 		}
@@ -2330,7 +2343,7 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		// indirectBarrier.offset = 0;
 
 		VkImageMemoryBarrier2 imageBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-		imageBarrier.image = mvkobjs.schainimgs.at(imgidx);
+		imageBarrier.image = pic.img;
 		imageBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 		imageBarrier.srcAccessMask = 0;
 		imageBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -2433,27 +2446,27 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vkCmdPipelineBarrier2(c, &computeDep);
 	});
 
-	currentgraph.add_pass([&mvkobjs, c, imgidx, countOffset] {
+	currentgraph.add_pass([&mvkobjs, &pic, c, countOffset] {
 		if constexpr (rdebug::has_tracy) {
 			TracyVkZone(rdebug::tracyCTX, c, "rendering");
 		}
 
 		VkViewport viewport{};
 		viewport.x = 0.0f;
-		viewport.y = static_cast<float>(mvkobjs.schain.extent.height);
-		viewport.width = static_cast<float>(mvkobjs.schain.extent.width);
-		viewport.height = -static_cast<float>(mvkobjs.schain.extent.height);
+		viewport.y = static_cast<float>(pic.ext.height);
+		viewport.width = static_cast<float>(pic.ext.width);
+		viewport.height = -static_cast<float>(pic.ext.height);
 		viewport.minDepth = 0.0f;
 		viewport.maxDepth = 1.0f;
 
 		VkRect2D scissor{};
 		scissor.offset = {0, 0};
-		scissor.extent = mvkobjs.schain.extent;
+		scissor.extent = pic.ext;
 
 
 		VkRenderingAttachmentInfo color_attach{};
 		color_attach.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-		color_attach.imageView = mvkobjs.schainimgviews.at(imgidx);
+		color_attach.imageView = pic.view;
 		color_attach.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
 		color_attach.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 		color_attach.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -2507,31 +2520,33 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 							   100000,
 							   sizeof(VkDrawIndirectCommand));
 
-		gm.stage(mstage::ui);
-		// TODO MOVE to separate async pipeline >:( i probably wont ever but eh.. the thought that counts ig
-		ui::beginframe();
-		client::ui(mvkobjs, c);
-		ui::render(mvkobjs, c);
-		gm.stage(mstage::graph);
+		if constexpr (W) {
+			gm.stage(mstage::ui);
+			// TODO MOVE to separate async pipeline >:( i probably wont ever but eh.. the thought that counts ig
+			ui::beginframe();
+			client::ui(mvkobjs, c);
+			ui::render(mvkobjs, c);
+			gm.stage(mstage::graph);
+		}
 
 		vkCmdEndRendering(c);
 	});
 
 
-	currentgraph.add_pass([&mvkobjs, c, imgidx] {
+	currentgraph.add_pass([&pic, c] {
 		if constexpr (rdebug::has_tracy) {
 			TracyVkZone(rdebug::tracyCTX, c, "last sync");
 		}
 
 		VkImageMemoryBarrier2 barrier{};
 		barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-		barrier.image = mvkobjs.schainimgs.at(imgidx);
+		barrier.image = pic.img;
 		barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
 		barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
 		barrier.dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
 		barrier.dstAccessMask = 0;
 		barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-		barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+		barrier.newLayout = pic.last;
 		barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 		barrier.subresourceRange.baseMipLevel = 0;
 		barrier.subresourceRange.levelCount = 1;
@@ -2549,9 +2564,11 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	gm.stage(mstage::graph);
 	currentgraph.execute();
 
-	if constexpr (rview::core::platform::is_windows)
-		vkrenderer::copy_engine_to_obs(
-			c, mvkobjs, mvkobjs.schainimgs.at(imgidx), mvkobjs.obs_target.img, mvkobjs.obs_target.width, mvkobjs.obs_target.height);
+	if constexpr (W && rview::core::platform::is_windows) {
+		if (mvkobjs.feed)
+			vkrenderer::copy_engine_to_obs(
+				c, mvkobjs, pic.img, mvkobjs.obs_target.img, mvkobjs.obs_target.width, mvkobjs.obs_target.height);
+	}
 
 	if constexpr (rdebug::has_tracy) {
 		TracyVkCollect(rdebug::tracyCTX, c);
@@ -2584,10 +2601,10 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		mvkobjs.semaphorez.at(0).at(rview::core::currentFrame)
 		//   ,mvkobjs.semaphorez.at(2).at(rview::core::currentFrame)
 	};
-	submitinfo.waitSemaphoreCount = waitsemas.size();
+	submitinfo.waitSemaphoreCount = W ? 1 : 0;
 	submitinfo.pWaitSemaphores = waitsemas.data();
 
-	submitinfo.signalSemaphoreCount = 1;
+	submitinfo.signalSemaphoreCount = W ? 1 : 0;
 	submitinfo.pSignalSemaphores = &mvkobjs.semaphorez.at(1).at(imgidx);
 
 	submitinfo.commandBufferCount = 1;
@@ -2613,38 +2630,41 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	gm.stage(mstage::tail);
-	VkPresentInfoKHR presentinfo{};
-	presentinfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-	presentinfo.waitSemaphoreCount = 1;
-	presentinfo.pWaitSemaphores = &mvkobjs.semaphorez.at(1).at(imgidx);
 
-	presentinfo.swapchainCount = 1;
-	presentinfo.pSwapchains = &mvkobjs.schain.swapchain;
+	if constexpr (W) {
+		VkPresentInfoKHR presentinfo{};
+		presentinfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+		presentinfo.waitSemaphoreCount = 1;
+		presentinfo.pWaitSemaphores = &mvkobjs.semaphorez.at(1).at(imgidx);
 
-	presentinfo.pImageIndices = &imgidx;
+		presentinfo.swapchainCount = 1;
+		presentinfo.pSwapchains = &mvkobjs.schain.swapchain;
 
-	gm.stage(mstage::lockwait);
-	auto start_lock = std::chrono::high_resolution_clock::now();
+		presentinfo.pImageIndices = &imgidx;
 
-	rview::core::mtx2->lock();
+		gm.stage(mstage::lockwait);
+		auto start_lock = std::chrono::high_resolution_clock::now();
 
-	auto end_lock = std::chrono::high_resolution_clock::now();
-	std::chrono::duration<double, std::milli> lock_time = end_lock - start_lock;
+		rview::core::mtx2->lock();
 
-	if (lock_time.count() > 5.0) {
-		std::cout << "MAIN THREAD BLOCKED FOR: " << lock_time.count() << " ms\n";
-	}
+		auto end_lock = std::chrono::high_resolution_clock::now();
+		std::chrono::duration<double, std::milli> lock_time = end_lock - start_lock;
 
-	gm.stage(mstage::present);
-	res = vkQueuePresentKHR(mvkobjs.presentQ, &presentinfo);
-	rview::core::mtx2->unlock();
-	gm.stage(mstage::tail);
+		if (lock_time.count() > 5.0) {
+			std::cout << "MAIN THREAD BLOCKED FOR: " << lock_time.count() << " ms\n";
+		}
 
-	if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR) {
-		return recreateswapchain(mvkobjs);
-	} else {
-		if (res != VK_SUCCESS) {
-			return false;
+		gm.stage(mstage::present);
+		const VkResult res = vkQueuePresentKHR(mvkobjs.presentQ, &presentinfo);
+		rview::core::mtx2->unlock();
+		gm.stage(mstage::tail);
+
+		if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR) {
+			return recreateswapchain(mvkobjs);
+		} else {
+			if (res != VK_SUCCESS) {
+				return false;
+			}
 		}
 	}
 
@@ -2669,11 +2689,16 @@ bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		}
 	}
 
-	if constexpr (rview::core::platform::is_windows)
-		obs_bridge::send_spout();
+	if constexpr (rview::core::platform::is_windows) {
+		if (mvkobjs.feed)
+			obs_bridge::send_spout();
+	}
 
 	vkrenderer::mlasttick = tick;
 	rview::core::currentFrame = (rview::core::currentFrame + 1) % rview::core::MAX_FRAMES_IN_FLIGHT;
 
 	return true;
 }
+
+template bool vkrenderer::draw<true>(rvkbucket& mvkobjs);
+template bool vkrenderer::draw<false>(rvkbucket& mvkobjs);
