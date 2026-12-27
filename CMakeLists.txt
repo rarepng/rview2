@@ -544,7 +544,7 @@ endif()
 target_link_libraries(
 	rview2_engine
 	PUBLIC
-		"$<$<OR:$<CONFIG:Debug>,$<BOOL:${RVIEW_TRACY}>>:TracyClient>"
+		"$<$<OR:$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>,$<BOOL:${RVIEW_TRACY}>>:TracyClient>"
 		SDL3::SDL3-static
 		SDL3_image::SDL3_image-static
 		fastgltf

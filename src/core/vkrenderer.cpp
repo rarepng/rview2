@@ -461,7 +461,7 @@ bool vkrenderer::initcpuQs(rvkbucket& mvkobjs) {
 			if (!mvkobjs.sbelts[i].init(mvkobjs.alloc, 32 * 1024 * 1024))
 				return false;
 		} else {
-			if (!mvkobjs.sbelts[i].init(mvkobjs.alloc, 256 * 1024 * 1024))
+			if (!mvkobjs.sbelts[i].init(mvkobjs.alloc, mvkobjs.fbelt))
 				return false;
 		}
 	}
@@ -469,12 +469,10 @@ bool vkrenderer::initcpuQs(rvkbucket& mvkobjs) {
 	// only 4
 	for (uint32_t i = 0; i < 4; ++i) {
 		StagingBelt* workerBelt = new StagingBelt();
-		if (!workerBelt->init(mvkobjs.alloc, 128 * 1024 * 1024))
+		if (mvkobjs.wkeep && !workerBelt->init(mvkobjs.alloc, wbelt))
 			return false;
 
-		while (!g_worker_belts.push(workerBelt)) {
-			rview::core::cpu_relax();
-		}
+		wpush(mvkobjs, workerBelt);
 	}
 
 	return true;
@@ -712,7 +710,7 @@ void vkrenderer::update_dynamic_instances(rvkbucket& mvkobjs, uint32_t read_fram
 
 	// g_scene.tints[0] = 0xFF0000FFu; // dbg
 	for (uint32_t i = 0; i < safe_instances; ++i) {
-		if (!model_manager::g_registry.is_visible[i] || g_scene.modelIDs[i] == 0xFFFFFFFF) {
+		if (!model_manager::g_registry.is_visible[i] || g_scene.modelIDs[i] >= rview::core::g_modelOffset) {
 			gpuEntities[i].modelID = 0xFFFFFFFF;
 			continue;
 		}
@@ -1550,237 +1548,83 @@ void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rvkbucket& mvkobjs) {
 
 	g_assets.requiresUpload.store(false, std::memory_order_release);
 
+	StagingBelt& belt = mvkobjs.sbelts[rview::core::currentFrame];
+	std::array<VkBufferMemoryBarrier2, 4> barriers;
+	uint32_t nbars = 0;
 	bool descriptors_need_update = false;
-	std::vector<VkBufferMemoryBarrier2> barriers;
 
-	auto add_barrier = [&](VkBuffer buf) {
-		if (buf == VK_NULL_HANDLE)
-			return;
+	const auto gup = [&](const auto& src, GpuBuffer& dst, uint32_t& cap, uint32_t& off, uint32_t slack, bool go = true) {
+		constexpr VkDeviceSize esize = sizeof(src[0]);
+		const uint32_t count = static_cast<uint32_t>(src.size());
 
-		VkBufferMemoryBarrier2 b{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-		b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-		b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-		b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
-		b.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
-		b.buffer = buf;
-		b.size = VK_WHOLE_SIZE;
-		barriers.push_back(b);
-	};
+		if (off >= count)
+			return true;
 
-	uint32_t currentByteSize = static_cast<uint32_t>(g_assets.globalRawIndices.size());
-	uint32_t newBytesToUpload = currentByteSize - rview::core::g_rawIndexOffset;
+		const bool grow = count > cap;
 
-	if (newBytesToUpload > 0) {
-		uint32_t chunkBytes = std::min(newBytesToUpload, ASSET_UPLOAD_BUDGET);
-		VkDeviceSize beltOffset = mvkobjs.sbelts[rview::core::currentFrame].reserve(chunkBytes);
+		if (grow) {
+			const uint32_t ncap = std::max(cap * 2, count + slack);
+			GpuBuffer nbuf;
+			vkvbo::init(mvkobjs,
+						nbuf,
+						ncap * esize,
+						VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
 
-		if (beltOffset == VK_WHOLE_SIZE) {
-			g_assets.requiresUpload.store(true, std::memory_order_release);
-		} else {
-			if (currentByteSize > rview::core::g_rawIndexCapacity) {
-				uint32_t newCapacity = std::max(rview::core::g_rawIndexCapacity * 2, currentByteSize + (1024 * 1024 * 16));
-				GpuBuffer newBuffer;
-				vkvbo::init(mvkobjs,
-							newBuffer,
-							newCapacity,
-							VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-
-				if (rview::core::g_rawIndexSSBO.buffer != VK_NULL_HANDLE) {
-					VkBufferCopy copyRegion{0, 0, rview::core::g_rawIndexOffset};
-					vkCmdCopyBuffer(cmd, rview::core::g_rawIndexSSBO.buffer, newBuffer.buffer, 1, &copyRegion);
-
-					vkrenderer::CondemnedAsset dead;
-					dead.vbo = rview::core::g_rawIndexSSBO;
-					vkrenderer::g_asset_death_row.push_back(std::move(dead));
+			if (dst.buffer != VK_NULL_HANDLE) {
+				if (off > 0) {
+					const VkBufferCopy copyRegion{0, 0, off * esize};
+					vkCmdCopyBuffer(cmd, dst.buffer, nbuf.buffer, 1, &copyRegion);
 				}
 
-				rview::core::g_rawIndexSSBO = newBuffer;
-				rview::core::g_rawIndexCapacity = newCapacity;
-				descriptors_need_update = true;
-			}
-
-			std::memcpy(mvkobjs.sbelts[rview::core::currentFrame].mappedData + beltOffset,
-						g_assets.globalRawIndices.data() + rview::core::g_rawIndexOffset,
-						chunkBytes);
-			vmaFlushAllocation(mvkobjs.alloc, mvkobjs.sbelts[rview::core::currentFrame].allocation, beltOffset, chunkBytes);
-
-			VkBufferCopy tailRegion{beltOffset, rview::core::g_rawIndexOffset, chunkBytes};
-			vkCmdCopyBuffer(cmd, mvkobjs.sbelts[rview::core::currentFrame].buffer, rview::core::g_rawIndexSSBO.buffer, 1, &tailRegion);
-
-			rview::core::g_rawIndexOffset += chunkBytes;
-
-			if (rview::core::g_rawIndexOffset < currentByteSize) {
-				g_assets.requiresUpload.store(true, std::memory_order_release);
-			}
-
-			add_barrier(rview::core::g_rawIndexSSBO.buffer);
-		}
-	}
-
-	uint32_t currentMorphByteSize = static_cast<uint32_t>(g_assets.globalMorphBytes.size());
-	uint32_t newMorphBytesToUpload = currentMorphByteSize - g_morphDeltaOffset;
-
-	if (newMorphBytesToUpload > 0) {
-		if (currentMorphByteSize > g_morphDeltaCapacity) {
-			uint32_t newCapacity = std::max(g_morphDeltaCapacity * 2, currentMorphByteSize + (1024 * 1024 * 8));
-
-			GpuBuffer newBuffer;
-			vkvbo::init(mvkobjs,
-						newBuffer,
-						newCapacity,
-						VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-
-			if (g_morphDeltaSSBO.buffer != VK_NULL_HANDLE) {
-				VkBufferCopy copyRegion{0, 0, g_morphDeltaOffset};
-				vkCmdCopyBuffer(cmd, g_morphDeltaSSBO.buffer, newBuffer.buffer, 1, &copyRegion);
-			}
-
-			VkDeviceSize beltOffset = mvkobjs.sbelts[rview::core::currentFrame].reserve(newMorphBytesToUpload);
-			std::memcpy(mvkobjs.sbelts[rview::core::currentFrame].mappedData + beltOffset,
-						g_assets.globalMorphBytes.data() + g_morphDeltaOffset,
-						newMorphBytesToUpload);
-			vmaFlushAllocation(mvkobjs.alloc, mvkobjs.sbelts[rview::core::currentFrame].allocation, beltOffset, newMorphBytesToUpload);
-
-			VkBufferCopy tailRegion{beltOffset, g_morphDeltaOffset, newMorphBytesToUpload};
-			vkCmdCopyBuffer(cmd, mvkobjs.sbelts[rview::core::currentFrame].buffer, newBuffer.buffer, 1, &tailRegion);
-
-			if (g_morphDeltaSSBO.buffer != VK_NULL_HANDLE) {
 				vkrenderer::CondemnedAsset dead;
-				dead.vbo = g_morphDeltaSSBO;
+				dead.vbo = dst;
 				vkrenderer::g_asset_death_row.push_back(std::move(dead));
 			}
 
-			g_morphDeltaSSBO = newBuffer;
-
-			g_morphDeltaSSBO = newBuffer;
-			g_morphDeltaCapacity = newCapacity;
+			dst = nbuf;
+			cap = ncap;
 			descriptors_need_update = true;
-		} else {
-			VkDeviceSize beltOffset = mvkobjs.sbelts[rview::core::currentFrame].reserve(newMorphBytesToUpload);
-			std::memcpy(mvkobjs.sbelts[rview::core::currentFrame].mappedData + beltOffset,
-						g_assets.globalMorphBytes.data() + g_morphDeltaOffset,
-						newMorphBytesToUpload);
-			vmaFlushAllocation(mvkobjs.alloc, mvkobjs.sbelts[rview::core::currentFrame].allocation, beltOffset, newMorphBytesToUpload);
-
-			VkBufferCopy tailRegion{beltOffset, g_morphDeltaOffset, newMorphBytesToUpload};
-			vkCmdCopyBuffer(cmd, mvkobjs.sbelts[rview::core::currentFrame].buffer, g_morphDeltaSSBO.buffer, 1, &tailRegion);
 		}
 
-		g_morphDeltaOffset = currentMorphByteSize;
-		add_barrier(g_morphDeltaSSBO.buffer);
-	}
+		const VkDeviceSize n = go ? std::min<VkDeviceSize>({count - off, ASSET_UPLOAD_BUDGET / esize, belt.room() / esize}) : 0;
 
-	uint32_t currentPrimCount = static_cast<uint32_t>(g_assets.primitives.size());
-	uint32_t newPrims = currentPrimCount - rview::core::g_primOffset;
+		if (n > 0) {
+			const VkDeviceSize bytes = n * esize;
+			const VkDeviceSize beltOffset = belt.reserve(bytes);
+			std::memcpy(belt.mappedData + beltOffset, src.data() + off, bytes);
+			vmaFlushAllocation(mvkobjs.alloc, belt.allocation, beltOffset, bytes);
 
-	if (newPrims > 0) {
-		uint32_t uploadBytes = newPrims * sizeof(PrimitiveMetadata);
-
-		if (currentPrimCount > rview::core::g_primCapacity) {
-			uint32_t newCap = std::max(rview::core::g_primCapacity * 2, currentPrimCount + 10000);
-			uint32_t newByteCap = newCap * sizeof(PrimitiveMetadata);
-
-			GpuBuffer newBuffer;
-			vkvbo::init(mvkobjs,
-						newBuffer,
-						newByteCap,
-						VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-
-			if (rview::core::g_primitiveRegistrySSBO.buffer != VK_NULL_HANDLE) {
-				VkBufferCopy copyRegion{0, 0, rview::core::g_primOffset * sizeof(PrimitiveMetadata)};
-				vkCmdCopyBuffer(cmd, rview::core::g_primitiveRegistrySSBO.buffer, newBuffer.buffer, 1, &copyRegion);
-			}
-
-			VkDeviceSize beltOffset = mvkobjs.sbelts[rview::core::currentFrame].reserve(uploadBytes);
-			std::memcpy(mvkobjs.sbelts[rview::core::currentFrame].mappedData + beltOffset,
-						g_assets.primitives.data() + rview::core::g_primOffset,
-						uploadBytes);
-			vmaFlushAllocation(mvkobjs.alloc, mvkobjs.sbelts[rview::core::currentFrame].allocation, beltOffset, uploadBytes);
-
-			VkBufferCopy tailRegion{beltOffset, rview::core::g_primOffset * sizeof(PrimitiveMetadata), uploadBytes};
-			vkCmdCopyBuffer(cmd, mvkobjs.sbelts[rview::core::currentFrame].buffer, newBuffer.buffer, 1, &tailRegion);
-
-			if (rview::core::g_primitiveRegistrySSBO.buffer != VK_NULL_HANDLE) {
-				vkrenderer::CondemnedAsset dead;
-				dead.vbo = rview::core::g_primitiveRegistrySSBO;
-				vkrenderer::g_asset_death_row.push_back(std::move(dead));
-			}
-
-			rview::core::g_primitiveRegistrySSBO = newBuffer;
-			rview::core::g_primitiveRegistrySSBO = newBuffer;
-			rview::core::g_primCapacity = newCap;
-			descriptors_need_update = true;
-		} else {
-			VkDeviceSize beltOffset = mvkobjs.sbelts[rview::core::currentFrame].reserve(uploadBytes);
-			std::memcpy(mvkobjs.sbelts[rview::core::currentFrame].mappedData + beltOffset,
-						g_assets.primitives.data() + rview::core::g_primOffset,
-						uploadBytes);
-			vmaFlushAllocation(mvkobjs.alloc, mvkobjs.sbelts[rview::core::currentFrame].allocation, beltOffset, uploadBytes);
-
-			VkBufferCopy tailRegion{beltOffset, rview::core::g_primOffset * sizeof(PrimitiveMetadata), uploadBytes};
-			vkCmdCopyBuffer(cmd, mvkobjs.sbelts[rview::core::currentFrame].buffer, rview::core::g_primitiveRegistrySSBO.buffer, 1, &tailRegion);
+			const VkBufferCopy tailRegion{beltOffset, off * esize, bytes};
+			vkCmdCopyBuffer(cmd, belt.buffer, dst.buffer, 1, &tailRegion);
+			off += static_cast<uint32_t>(n);
 		}
 
-		rview::core::g_primOffset = currentPrimCount;
-		add_barrier(rview::core::g_primitiveRegistrySSBO.buffer);
-	}
-
-	uint32_t currentModelCount = static_cast<uint32_t>(g_assets.models.size());
-	uint32_t newModels = currentModelCount - rview::core::g_modelOffset;
-
-	if (newModels > 0) {
-		uint32_t uploadBytes = newModels * sizeof(ModelMetadata);
-
-		if (currentModelCount > rview::core::g_modelCapacity) {
-			uint32_t newCap = std::max(rview::core::g_modelCapacity * 2, currentModelCount + 2000);
-			uint32_t newByteCap = newCap * sizeof(ModelMetadata);
-
-			GpuBuffer newBuffer;
-			vkvbo::init(mvkobjs,
-						newBuffer,
-						newByteCap,
-						VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-
-			if (rview::core::g_modelRegistrySSBO.buffer != VK_NULL_HANDLE) {
-				VkBufferCopy copyRegion{0, 0, rview::core::g_modelOffset * sizeof(ModelMetadata)};
-				vkCmdCopyBuffer(cmd, rview::core::g_modelRegistrySSBO.buffer, newBuffer.buffer, 1, &copyRegion);
-			}
-
-			VkDeviceSize beltOffset = mvkobjs.sbelts[rview::core::currentFrame].reserve(uploadBytes);
-			std::memcpy(
-				mvkobjs.sbelts[rview::core::currentFrame].mappedData + beltOffset, g_assets.models.data() + rview::core::g_modelOffset, uploadBytes);
-			vmaFlushAllocation(mvkobjs.alloc, mvkobjs.sbelts[rview::core::currentFrame].allocation, beltOffset, uploadBytes);
-
-			VkBufferCopy tailRegion{beltOffset, rview::core::g_modelOffset * sizeof(ModelMetadata), uploadBytes};
-			vkCmdCopyBuffer(cmd, mvkobjs.sbelts[rview::core::currentFrame].buffer, newBuffer.buffer, 1, &tailRegion);
-
-			if (rview::core::g_modelRegistrySSBO.buffer != VK_NULL_HANDLE) {
-				vkrenderer::CondemnedAsset dead;
-				dead.vbo = rview::core::g_modelRegistrySSBO;
-				vkrenderer::g_asset_death_row.push_back(std::move(dead));
-			}
-
-			rview::core::g_modelRegistrySSBO = newBuffer;
-			rview::core::g_modelRegistrySSBO = newBuffer;
-			rview::core::g_modelCapacity = newCap;
-			descriptors_need_update = true;
-		} else {
-			VkDeviceSize beltOffset = mvkobjs.sbelts[rview::core::currentFrame].reserve(uploadBytes);
-			std::memcpy(
-				mvkobjs.sbelts[rview::core::currentFrame].mappedData + beltOffset, g_assets.models.data() + rview::core::g_modelOffset, uploadBytes);
-			vmaFlushAllocation(mvkobjs.alloc, mvkobjs.sbelts[rview::core::currentFrame].allocation, beltOffset, uploadBytes);
-
-			VkBufferCopy tailRegion{beltOffset, rview::core::g_modelOffset * sizeof(ModelMetadata), uploadBytes};
-			vkCmdCopyBuffer(cmd, mvkobjs.sbelts[rview::core::currentFrame].buffer, rview::core::g_modelRegistrySSBO.buffer, 1, &tailRegion);
+		if (grow || n > 0) {
+			VkBufferMemoryBarrier2 b{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+			b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+			b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+			b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+			b.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT;
+			b.buffer = dst.buffer;
+			b.size = VK_WHOLE_SIZE;
+			barriers[nbars++] = b;
 		}
 
-		rview::core::g_modelOffset = currentModelCount;
-		add_barrier(rview::core::g_modelRegistrySSBO.buffer);
-	}
+		if (off < count)
+			g_assets.requiresUpload.store(true, std::memory_order_release);
 
-	if (!barriers.empty()) {
+		return off == count;
+	};
+
+	bool done =
+		gup(g_assets.globalRawIndices, rview::core::g_rawIndexSSBO, rview::core::g_rawIndexCapacity, rview::core::g_rawIndexOffset, 1024 * 1024 * 16);
+	done &= gup(g_assets.globalMorphBytes, g_morphDeltaSSBO, g_morphDeltaCapacity, g_morphDeltaOffset, 1024 * 1024 * 8);
+	done &= gup(g_assets.primitives, rview::core::g_primitiveRegistrySSBO, rview::core::g_primCapacity, rview::core::g_primOffset, 10000);
+	gup(g_assets.models, rview::core::g_modelRegistrySSBO, rview::core::g_modelCapacity, rview::core::g_modelOffset, 2000, done);
+
+	if (nbars > 0) {
 		VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-		dep.bufferMemoryBarrierCount = static_cast<uint32_t>(barriers.size());
+		dep.bufferMemoryBarrierCount = nbars;
 		dep.pBufferMemoryBarriers = barriers.data();
 		vkCmdPipelineBarrier2(cmd, &dep);
 	}

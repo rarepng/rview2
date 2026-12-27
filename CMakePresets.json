@@ -74,7 +74,10 @@
 		{
 			"name": "realclangRELDBGINFO",
 			"configurePreset": "clang",
-			"configuration": "RelWithDebInfo"
+			"configuration": "RelWithDebInfo",
+			"environment": {
+				"RVIEW_TRACY": "ON"
+			}
 		},
 		{
 			"name": "realclangDIST",

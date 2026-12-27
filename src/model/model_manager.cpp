@@ -706,10 +706,7 @@ namespace model_manager {
 	}
 
 	uint32_t commit_staging_to_vulkan(rvkbucket& mvkobjs, StagingModelData& staging, std::vector<uint32_t>& uploadedTextureBindlessIDs) {
-		StagingBelt* activeWorkerBelt = nullptr;
-		while (!g_worker_belts.pop(activeWorkerBelt)) {
-			rview::core::cpu_relax();
-		}
+		StagingBelt* activeWorkerBelt = wpop(mvkobjs);
 
 		VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
 		poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT | VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -958,9 +955,7 @@ namespace model_manager {
 		vkFreeCommandBuffers(mvkobjs.vkdevice.device, transferPool, 1, &transferCmd);
 		vkDestroyCommandPool(mvkobjs.vkdevice.device, transferPool, nullptr);
 
-		while (!g_worker_belts.push(activeWorkerBelt)) {
-			rview::core::cpu_relax();
-		}
+		wpush(mvkobjs, activeWorkerBelt);
 
 		if (!imgInfos.empty()) {
 			std::vector<VkWriteDescriptorSet> writes(imgInfos.size());

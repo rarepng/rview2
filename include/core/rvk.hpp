@@ -74,8 +74,8 @@ enum struct blendmode { fadeinout = 0, crossfade, additive };
 enum struct ikmode { off = 0, ccd, fabrik };
 
 struct StagingBelt {
-	VkBuffer buffer;
-	VmaAllocation allocation;
+	VkBuffer buffer = VK_NULL_HANDLE;
+	VmaAllocation allocation = nullptr;
 	uint8_t* mappedData = nullptr;
 	VkDeviceSize capacity = 0;
 	VkDeviceSize currentOffset = 0;
@@ -88,20 +88,27 @@ struct StagingBelt {
 								  .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
 		VmaAllocationCreateInfo aci{};
 		aci.usage = VMA_MEMORY_USAGE_AUTO;
-		aci.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+		aci.flags =
+			VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 		VmaAllocationInfo info;
-		auto x = vmaCreateBuffer(allocator, &bci, &aci, &buffer, &allocation, &info);
+
+		if (vmaCreateBuffer(allocator, &bci, &aci, &buffer, &allocation, &info) != VK_SUCCESS) {
+			*this = {};
+			return false;
+		}
+
 		mappedData = static_cast<uint8_t*>(info.pMappedData);
 		currentOffset = 0;
-
-		if (x == VK_SUCCESS)
-			return true;
-		else
-			return false;
+		return true;
 	}
 
 	void reset() {
 		currentOffset = 0;
+	}
+
+	VkDeviceSize room() const {
+		VkDeviceSize alignedOffset = (currentOffset + 15) & ~15;
+		return alignedOffset < capacity ? capacity - alignedOffset : 0;
 	}
 
 	// rethink this
@@ -118,6 +125,7 @@ struct StagingBelt {
 	}
 	void free(VmaAllocator allocator) {
 		vmaDestroyBuffer(allocator, this->buffer, this->allocation);
+		*this = {};
 	}
 };
 
@@ -441,6 +449,9 @@ struct alignas(64) rdev {
 
 	std::array<VkDescriptorPool, 1> dpools = {VK_NULL_HANDLE};
 	std::array<VkSampler, 2> samplerz{};
+
+	VkDeviceSize fbelt{256ull << 20};
+	bool wkeep{true};
 };
 
 struct alignas(64) rwind {

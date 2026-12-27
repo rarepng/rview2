@@ -1342,6 +1342,31 @@ namespace model_manager {
 }
 
 inline lfmpmc<StagingBelt*, 16> g_worker_belts; // magic
+inline constexpr VkDeviceSize wbelt{128ull << 20};
+
+inline void wpush(rvkbucket& mvkobjs, StagingBelt* belt) {
+	if (!mvkobjs.wkeep)
+		belt->free(mvkobjs.alloc);
+
+	while (!g_worker_belts.push(belt)) {
+		rview::core::cpu_relax();
+	}
+}
+
+inline StagingBelt* wpop(rvkbucket& mvkobjs) {
+	StagingBelt* belt = nullptr;
+
+	while (!g_worker_belts.pop(belt)) {
+		rview::core::cpu_relax();
+	}
+
+	if (!belt->buffer && !belt->init(mvkobjs.alloc, wbelt)) {
+		wpush(mvkobjs, belt);
+		throw std::runtime_error("no memory for a worker belt");
+	}
+
+	return belt;
+}
 
 struct AsyncTransferContext {
 	rvkbucket& mvkobjs;
