@@ -5,6 +5,7 @@
 #	include <windows.h>
 #	include <d3d11.h>
 #	include <d3d11_1.h>
+#	include <d3d11_4.h>
 #	include <d3d12.h>
 #	include <dxgi1_4.h>
 #	define VK_USE_PLATFORM_WIN32_KHR
@@ -31,6 +32,8 @@ namespace obs_bridge {
 	static const GUID IID_IDXGIResource1_Local = {0x30961379, 0x4609, 0x4a41, {0x99, 0x8e, 0x54, 0xfe, 0x56, 0x7e, 0xe0, 0xc1}};
 	static ID3D11Device* g_d3d11Device = nullptr;
 	static ID3D11Texture2D* g_d3d11Texture = nullptr;
+	static ID3D11Fence* g_d3d11Fence = nullptr;
+	static ID3D11DeviceContext4* g_d3d11Context = nullptr;
 	static ID3D12Device* g_d3d12Device = nullptr;
 	static ID3D12Resource* g_d3d12Texture = nullptr;
 	static HANDLE g_sharedHandle = nullptr;
@@ -136,21 +139,81 @@ namespace obs_bridge {
 		}
 	}
 
-	void send_spout() {
+	bool create_fence(VkDevice device, VkSemaphore* out) {
+		const auto fail = [](const char* call) {
+			std::cerr << call << " failed." << std::endl;
+			return false;
+		};
+
+		const auto fp = reinterpret_cast<PFN_vkImportSemaphoreWin32HandleKHR>(vkGetDeviceProcAddr(device, "vkImportSemaphoreWin32HandleKHR"));
+
+		if (!fp)
+			return fail("vkGetDeviceProcAddr for vkImportSemaphoreWin32HandleKHR");
+
+		ID3D11DeviceContext* ctx = nullptr;
+		g_d3d11Device->GetImmediateContext(&ctx);
+		HRESULT hr = ctx->QueryInterface(IID_PPV_ARGS(&g_d3d11Context));
+		ctx->Release();
+
+		if (FAILED(hr))
+			return fail("ID3D11DeviceContext4 query");
+
+		ID3D11Device5* dev = nullptr;
+		hr = g_d3d11Device->QueryInterface(IID_PPV_ARGS(&dev));
+
+		if (FAILED(hr))
+			return fail("ID3D11Device5 query");
+
+		hr = dev->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&g_d3d11Fence));
+		dev->Release();
+
+		if (FAILED(hr))
+			return fail("ID3D11Device5::CreateFence");
+
+		HANDLE handle = nullptr;
+		hr = g_d3d11Fence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &handle);
+
+		if (FAILED(hr))
+			return fail("ID3D11Fence::CreateSharedHandle");
+
+		VkSemaphoreTypeCreateInfo tinfo{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+		tinfo.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+
+		VkSemaphoreCreateInfo sinfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+		sinfo.pNext = &tinfo;
+
+		if (vkCreateSemaphore(device, &sinfo, nullptr, out) != VK_SUCCESS) {
+			CloseHandle(handle);
+			return fail("vkCreateSemaphore");
+		}
+
+		VkImportSemaphoreWin32HandleInfoKHR iinfo{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR};
+		iinfo.semaphore = *out;
+		iinfo.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_FENCE_BIT;
+		iinfo.handle = handle;
+
+		const VkResult res = fp(device, &iinfo);
+		CloseHandle(handle);
+
+		return res == VK_SUCCESS || fail("vkImportSemaphoreWin32HandleKHR");
+	}
+
+	void send_spout(uint64_t done) {
 		if constexpr (use_d3d12) {
 			return; // future d3d12
 		} else {
-			if (!g_d3d11Texture || !g_d3d11Device)
-				return;
-
 			if (!g_spout) {
 				g_spout = new spoutDX();
 				g_spout->OpenDirectX11(g_d3d11Device);
+				g_spout->sendernames.CleanSenders();
 				g_spout->SetSenderName("Rview_Spout");
 				std::cout << "SPOUTDX [[SUCCESS]].\n";
 			}
 
+			g_d3d11Context->Wait(g_d3d11Fence, done);
 			g_spout->SendTexture(g_d3d11Texture);
+			g_d3d11Context->Signal(g_d3d11Fence, done + 1);
+			g_d3d11Context->Flush();
 		}
 	}
 
@@ -159,6 +222,16 @@ namespace obs_bridge {
 			g_spout->ReleaseSender();
 			delete g_spout;
 			g_spout = nullptr;
+		}
+
+		if (g_d3d11Fence) {
+			g_d3d11Fence->Release();
+			g_d3d11Fence = nullptr;
+		}
+
+		if (g_d3d11Context) {
+			g_d3d11Context->Release();
+			g_d3d11Context = nullptr;
 		}
 
 		if (g_sharedHandle) {

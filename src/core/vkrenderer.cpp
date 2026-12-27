@@ -978,60 +978,6 @@ bool vkrenderer::initglobalmorphs(rvkbucket& mvkobjs) {
 
 	return true;
 }
-void vkrenderer::write_obs(rvkbucket& mvkobjs) {
-
-	if constexpr (rview::core::platform::is_windows) {
-		VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-		barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-		barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		barrier.image = mvkobjs.obs_target.img;
-		barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		barrier.subresourceRange.baseMipLevel = 0;
-		barrier.subresourceRange.levelCount = 1;
-		barrier.subresourceRange.baseArrayLayer = 0;
-		barrier.subresourceRange.layerCount = 1;
-		barrier.srcAccessMask = 0;
-		barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-
-		vkCmdPipelineBarrier(mvkobjs.cbuffers_graphics.at(0).at(rview::core::currentFrame),
-							 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-							 VK_PIPELINE_STAGE_TRANSFER_BIT,
-							 0,
-							 0,
-							 nullptr,
-							 0,
-							 nullptr,
-							 1,
-							 &barrier);
-
-		VkClearColorValue clearColor = {{1.0f, 0.0f, 1.0f, 1.0f}};
-		VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-		vkCmdClearColorImage(mvkobjs.cbuffers_graphics.at(0).at(rview::core::currentFrame),
-							 mvkobjs.obs_target.img,
-							 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-							 &clearColor,
-							 1,
-							 &range);
-
-		barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-		barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-		barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-		barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-
-		vkCmdPipelineBarrier(mvkobjs.cbuffers_graphics.at(0).at(rview::core::currentFrame),
-							 VK_PIPELINE_STAGE_TRANSFER_BIT,
-							 VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-							 0,
-							 0,
-							 nullptr,
-							 0,
-							 nullptr,
-							 1,
-							 &barrier);
-	}
-}
 void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 
 	cancelall();
@@ -1093,6 +1039,7 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 		vkDestroyImageView(mvkobjs.vkdevice.device, mvkobjs.obs_target.view, nullptr);
 		vkDestroyImage(mvkobjs.vkdevice.device, mvkobjs.obs_target.img, nullptr);
 		vkFreeMemory(mvkobjs.vkdevice.device, mvkobjs.obs_target.memory, nullptr);
+		vkDestroySemaphore(mvkobjs.vkdevice.device, mvkobjs.obs_target.tl, nullptr);
 	}
 
 	if constexpr (rview::core::platform::is_windows) {
@@ -1230,6 +1177,9 @@ void vkrenderer::setsize(rvkbucket& mvkobjs, unsigned int w, unsigned int h) {
 			glm::perspective(rview::core::fov, static_cast<float>(mvkobjs.width) / static_cast<float>(mvkobjs.height), 0.002f, 2000.0f);
 }
 bool vkrenderer::create_obs_target(rvkbucket& mvkobjs) {
+	if (!mvkobjs.feed)
+		return true;
+
 	if constexpr (rview::core::platform::is_windows) {
 		VkPhysicalDeviceIDProperties idProps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
 		VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
@@ -1245,6 +1195,9 @@ bool vkrenderer::create_obs_target(rvkbucket& mvkobjs) {
 			obs_bridge::create_d3d_shared_texture(mvkobjs.obs_target.width, mvkobjs.obs_target.height, idProps.deviceLUID);
 
 		if (!mvkobjs.obs_target.shared_handle)
+			return false;
+
+		if (!obs_bridge::create_fence(mvkobjs.vkdevice.device, &mvkobjs.obs_target.tl))
 			return false;
 
 		VkExternalMemoryHandleTypeFlagBitsKHR handleType =
@@ -1316,7 +1269,7 @@ bool vkrenderer::create_obs_target(rvkbucket& mvkobjs) {
 		if (vkCreateImageView(mvkobjs.vkdevice.device, &viewInfo, nullptr, &mvkobjs.obs_target.view) != VK_SUCCESS) {
 			return false;
 		}
-	} else if (mvkobjs.feed) {
+	} else {
 		VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
 		imageInfo.imageType = VK_IMAGE_TYPE_2D;
 		imageInfo.format = VK_FORMAT_B8G8R8A8_SRGB;
@@ -1378,66 +1331,6 @@ bool vkrenderer::create_obs_target(rvkbucket& mvkobjs) {
 	}
 
 	return true;
-}
-void vkrenderer::copy_engine_to_obs(
-	VkCommandBuffer cmdBuffer, rvkbucket& mvkobjs, VkImage engine_source_img, VkImage obs_target_img, uint32_t width, uint32_t height) {
-
-	if constexpr (rview::core::platform::is_windows) {
-		VkImageMemoryBarrier srcBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-		srcBarrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-		srcBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-		srcBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		srcBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		srcBarrier.image = engine_source_img;
-		srcBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-		srcBarrier.srcAccessMask = 0;
-		srcBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-
-		VkImageMemoryBarrier dstBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-		dstBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		dstBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-		dstBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		dstBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		dstBarrier.image = obs_target_img;
-		dstBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-		dstBarrier.srcAccessMask = 0;
-		dstBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-
-		VkImageMemoryBarrier barriers[] = {srcBarrier, dstBarrier};
-		vkCmdPipelineBarrier(cmdBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, barriers);
-
-		VkImageBlit blit{};
-		blit.srcOffsets[0] = {0, 0, 0};
-		blit.srcOffsets[1] = {(int32_t)mvkobjs.schain.extent.width, (int32_t)mvkobjs.schain.extent.height, 1};
-		blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		blit.srcSubresource.layerCount = 1;
-		blit.dstOffsets[0] = {0, 0, 0};
-		blit.dstOffsets[1] = {(int32_t)width, (int32_t)height, 1}; // streeeeeeetch
-		blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		blit.dstSubresource.layerCount = 1;
-
-		vkCmdBlitImage(cmdBuffer,
-					   engine_source_img,
-					   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-					   obs_target_img,
-					   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-					   1,
-					   &blit,
-					   VK_FILTER_LINEAR);
-
-		srcBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-		srcBarrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-		srcBarrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-		srcBarrier.dstAccessMask = 0;
-		dstBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-		dstBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-		dstBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-		dstBarrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-
-		VkImageMemoryBarrier postBarriers[] = {srcBarrier, dstBarrier};
-		vkCmdPipelineBarrier(
-			cmdBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 2, postBarriers);
-	}
 }
 // Vulkan to DX (MASSIVE FAILURE)
 // bool vkrenderer::create_obs_target(rvkbucket& mvkobjs) {
@@ -2376,12 +2269,6 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vmaUnmapMemory(mvkobjs.alloc, rview::core::globalCameraUBO[rview::core::currentFrame].alloc);
 	}
 
-	if constexpr (W && rview::core::platform::is_windows) {
-		if (mvkobjs.feed)
-			std::call_once(obswrite, [&]() { vkrenderer::write_obs(mvkobjs); });
-	}
-
-
 	const rpic pic = [&] {
 		if constexpr (W)
 			return rpic{mvkobjs.schainimgs.at(imgidx), mvkobjs.schainimgviews.at(imgidx), mvkobjs.schain.extent, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
@@ -2417,7 +2304,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		VkImageMemoryBarrier2 depthBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
 		depthBarrier.image = mvkobjs.rddepthimage;
 		depthBarrier.srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-		depthBarrier.srcAccessMask = 0;
+		depthBarrier.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 		depthBarrier.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
 		depthBarrier.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 		depthBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -2595,7 +2482,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	});
 
 
-	currentgraph.add_pass([&pic, c] {
+	currentgraph.add_pass([&, c] {
 		if constexpr (rdebug::has_tracy) {
 			TracyVkZone(rdebug::tracyCTX, c, "last sync");
 		}
@@ -2615,6 +2502,11 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		barrier.subresourceRange.baseArrayLayer = 0;
 		barrier.subresourceRange.layerCount = 1;
 
+		if constexpr (!W && rview::core::platform::is_windows) {
+			barrier.srcQueueFamilyIndex = mvkobjs.graphicsQidx;
+			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+		}
+
 		VkDependencyInfo dependency_info{};
 		dependency_info.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
 		dependency_info.imageMemoryBarrierCount = 1;
@@ -2625,12 +2517,6 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	gm.stage(mstage::graph);
 	currentgraph.execute();
-
-	if constexpr (W && rview::core::platform::is_windows) {
-		if (mvkobjs.feed)
-			vkrenderer::copy_engine_to_obs(
-				c, mvkobjs, pic.img, mvkobjs.obs_target.img, mvkobjs.obs_target.width, mvkobjs.obs_target.height);
-	}
 
 	if constexpr (rdebug::has_tracy) {
 		TracyVkCollect(rdebug::tracyCTX, c);
@@ -2669,6 +2555,22 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	submitinfo.signalSemaphoreCount = W ? 1 : 0;
 	submitinfo.pSignalSemaphores = &mvkobjs.semaphorez.at(1).at(imgidx);
 
+	const uint64_t v = mvkobjs.obs_target.tv;
+	const uint64_t done = v + 1;
+	VkTimelineSemaphoreSubmitInfo tlinfo{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+	tlinfo.waitSemaphoreValueCount = 1;
+	tlinfo.pWaitSemaphoreValues = &v;
+	tlinfo.signalSemaphoreValueCount = 1;
+	tlinfo.pSignalSemaphoreValues = &done;
+
+	if constexpr (!W && rview::core::platform::is_windows) {
+		waitsemas[0] = mvkobjs.obs_target.tl;
+		submitinfo.waitSemaphoreCount = 1;
+		submitinfo.signalSemaphoreCount = 1;
+		submitinfo.pSignalSemaphores = &mvkobjs.obs_target.tl;
+		submitinfo.pNext = &tlinfo;
+	}
+
 	submitinfo.commandBufferCount = 1;
 	submitinfo.pCommandBuffers = &c;
 
@@ -2685,6 +2587,12 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			std::cout << "QUEUE ERROR : " << res << std::endl;
 			return false;
 		}
+	}
+
+	if constexpr (!W && rview::core::platform::is_windows) {
+		gm.stage(mstage::present);
+		obs_bridge::send_spout(done);
+		mvkobjs.obs_target.tv = v + 2;
 	}
 
 	if (g_gpuQueryPool != VK_NULL_HANDLE) {
@@ -2749,11 +2657,6 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 				gm.vmem(sumused, sumbudget);
 			}
 		}
-	}
-
-	if constexpr (rview::core::platform::is_windows) {
-		if (mvkobjs.feed)
-			obs_bridge::send_spout();
 	}
 
 	vkrenderer::mlasttick = tick;

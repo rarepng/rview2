@@ -477,6 +477,8 @@ struct alignas(64) rtarget {
 		void* shared_handle = nullptr;
 		uint32_t width = 1920;
 		uint32_t height = 1080;
+		VkSemaphore tl = VK_NULL_HANDLE;
+		uint64_t tv = 0;
 	} obs_target;
 
 	VkExtent2D ext{};

@@ -11,9 +11,70 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <dbg/demo.hpp>
 
 namespace client {
 	inline void jboot(rvkbucket& mvkobjs, const char* path) {
+		if constexpr (rdemo::is_active) {
+			const auto& scene = rdemo::SCENES[1];
+
+			for (const auto& spawn : scene.spawns) {
+				const char* fname = gjstrings.pstring(spawn.filepath);
+				uint32_t count = spawn.count;
+				glm::vec3 origin = spawn.origin;
+				auto modifier = spawn.modifier;
+
+				const uint32_t lid = gm.lnew(fname);
+				gaiojobs.fetch_add(1, std::memory_order_release);
+				gjobs.enqueue(
+					[fname, count, origin, modifier, lid, &mvkobjs]() noexcept {
+						SDL_Log("[load %u] job started", 999999);
+						sjguard ioguard(gaiojobs);
+						mloadscope mls(lid);
+						ZoneScopedN("load");
+
+						try {
+
+							model_manager::StagingModelData staging = model_manager::parse_model_to_staging(fname);
+							gm.lstep(mstep::parsed);
+							staging.loadID = lid;
+							SDL_Log("[load %u] parsed: %zu meshes, %zu textures", 999999, staging.meshes.size(), staging.textures.size());
+							staging.requested_instances = count;
+							staging.spawn_position = origin;
+							staging.skipui = true;
+							staging.demo_modifier = modifier;
+
+							if (!staging.meshes.empty()) {
+								std::vector<uint32_t> uploadedTexIDs(staging.textures.size(), 0xFFFFFFFF);
+
+								staging.assignedModelID = model_manager::commit_staging_to_vulkan(mvkobjs, staging, uploadedTexIDs);
+								gm.lstep(mstep::committed);
+								SDL_Log("[load %u] committed as model %u", 999999, staging.assignedModelID);
+								auto it = model_manager::g_cpuModels.find(staging.assignedModelID);
+								staging.defaultPool = (it != model_manager::g_cpuModels.end() && !it->second.defaultClips.empty())
+														  ? it->second.defaultClips[0]
+														  : model_manager::FALLBACK_POOL_HANDLE;
+
+								while (!vkrenderer::pending_staging_models.push(std::move(staging))) {
+									if (!gjobs.isrun())
+										break;
+									rview::core::cpu_relax();
+								}
+								gm.lstep(mstep::pushed);
+								SDL_Log("[load %u] handed to main thread", 999999);
+
+							} else {
+								std::cerr << "Failed to find demo models: " << fname << "\n";
+							}
+						} catch (const std::exception& e) {
+							std::cerr << "Failed to load " << fname << ": " << e.what() << "\n";
+						}
+					},
+					jprio::low);
+			}
+
+			return; // will skip boot.json for nows
+		}
 		simdjson::ondemand::parser p;
 		simdjson::padded_string j;
 

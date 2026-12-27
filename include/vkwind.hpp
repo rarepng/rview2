@@ -52,7 +52,7 @@ static inline VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSe
 namespace vkwind {
 
 	// i think i must explicitly define everything required by the renderer to make sure it runs on all the suitable devices, right?
-	inline void configure_selector(vkb::PhysicalDeviceSelector& selector) {
+	inline void configure_selector(vkb::PhysicalDeviceSelector& selector, bool feed) {
 
 		VkPhysicalDeviceVulkan14Features f14{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES};
 		VkPhysicalDeviceVulkan13Features f13{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -72,6 +72,7 @@ namespace vkwind {
 		f12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
 		f12.descriptorBindingVariableDescriptorCount = VK_TRUE;
 		f12.drawIndirectCount = VK_TRUE;
+		f12.timelineSemaphore = VK_TRUE;
 		// f12.shaderFloat16 = VK_TRUE;
 		VkPhysicalDeviceVulkan11Features f11{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
 		f11.shaderDrawParameters = VK_TRUE;
@@ -126,7 +127,10 @@ namespace vkwind {
 			;
 
 		if constexpr (rview::core::platform::is_windows) {
-			selector.add_required_extension("VK_KHR_external_memory_win32");
+			if (feed) {
+				selector.add_required_extension("VK_KHR_external_memory_win32");
+				selector.add_required_extension("VK_KHR_external_semaphore_win32");
+			}
 		}
 
 		selector.require_present(false);
@@ -194,7 +198,7 @@ namespace vkwind {
 
 		vkb::PhysicalDeviceSelector selector{mvkobjs.inst};
 
-		configure_selector(selector);
+		configure_selector(selector, mvkobjs.feed);
 
 		auto phys_ret = selector.require_present(false).select();
 
@@ -214,7 +218,7 @@ namespace vkwind {
 	inline std::expected<rctx, std::string> finalize_device(rvkbucket& mvkobjs, vkb::PhysicalDevice candidate_gpu) noexcept {
 		rdroid::trace_step("finalize_device: Configuring selector");
 		vkb::PhysicalDeviceSelector selector{mvkobjs.inst};
-		configure_selector(selector);
+		configure_selector(selector, mvkobjs.feed);
 
 		rdroid::trace_step("finalize_device: re-selecting with surface");
 		auto final_phys_ret = selector.set_surface(mvkobjs.surface).select();

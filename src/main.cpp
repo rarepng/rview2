@@ -1,7 +1,6 @@
 #include <vkwind.hpp>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
-#include <algorithm>
 #include <expected>
 #include <iostream>
 #include <memory>
@@ -26,8 +25,6 @@ int main(int c, char** v) {
 	gm.bargs(c, v);
 	gm.wkind(3);
 	std::unique_ptr<rvkbucket> mvk = std::make_unique<rvkbucket>();
-	// temp
-	mvk->feed = std::any_of(v, v + c, [](std::string_view a) { return a == "--feed"; });
 	rdebug::set_thread_name("main");
 
 	if (vkwind::init("RViewer", *mvk)) {
