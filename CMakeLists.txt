@@ -469,6 +469,10 @@ if(NOT ANDROID)
 	add_executable(simtest ${SIMTEST_SOURCES})
 	target_compile_definitions(simtest PRIVATE SDL_MAIN_HANDLED)
 	target_link_libraries(simtest PRIVATE rview2_engine)
+	file(GLOB_RECURSE HEADLESS_SOURCES "client/headless/*.cpp")
+	add_executable(headless ${HEADLESS_SOURCES})
+	target_compile_definitions(headless PRIVATE SDL_MAIN_HANDLED)
+	target_link_libraries(headless PRIVATE rview2_engine)
 endif()
 
 
@@ -520,8 +524,6 @@ if(NOT ANDROID)
 		rview2_engine
 		PUBLIC STEAMNETWORKINGSOCKETS_STATIC_LINK=1 ABSL_OPTION_USE_STD_ORDERING=0 ABSL_USES_STD_ORDERING=0)
 endif()
-
-target_compile_definitions(rview2_engine PUBLIC RVIEW_HEADLESS=0)
 
 if(ANDROID)
 	if(NOT DEFINED CUSTOM_LIBCXX_DIR)
@@ -737,6 +739,7 @@ add_dependencies(assets shaders_tar) # full circle
 add_dependencies(rview2 assets)
 if(NOT ANDROID)
 	add_dependencies(arpg assets)
+	add_dependencies(headless assets)
 endif()
 
 add_custom_target(
@@ -820,7 +823,7 @@ if(ANDROID)
 		USES_TERMINAL)
 endif()
 
-set(RVIEW2_SHIP_TARGETS rview2 arpg)
+set(RVIEW2_SHIP_TARGETS rview2 arpg headless)
 
 if(NOT ANDROID)
 	if(UNIX AND NOT APPLE)

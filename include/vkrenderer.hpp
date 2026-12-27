@@ -36,7 +36,10 @@ namespace rview {
 				return;
 			}
 
-			out << "{\n  \"models\": [\n";
+			out << "{\n  \"camera\": { \"position\": [" << rview::core::camwpos.x << ", " << rview::core::camwpos.y << ", " << rview::core::camwpos.z
+				<< "], \"azimuth\": " << rview::core::azimuth << ", \"elevation\": " << rview::core::elevation
+				<< ", \"fov\": " << glm::degrees(rview::core::fov) << " },\n";
+			out << "  \"models\": [\n";
 			std::map<uint32_t, std::vector<glm::vec3>> model_instances;
 			uint32_t active_instances = g_scene.entity_count.load(std::memory_order_relaxed);
 

@@ -133,7 +133,7 @@ namespace vkwind {
 	}
 
 	[[nodiscard]]
-	inline std::expected<vkb::PhysicalDevice, std::string> find_capable_gpu(rvkbucket& mvkobjs) noexcept {
+	inline std::expected<vkb::PhysicalDevice, std::string> find_capable_gpu(rvkbucket& mvkobjs, bool w = true) noexcept {
 
 		vkb::InstanceBuilder instbuild{};
 		instbuild.set_app_name("rview2").require_api_version(1, rview::core::platform::is_android ? 3 : 4);
@@ -142,12 +142,16 @@ namespace vkwind {
 			instbuild.request_validation_layers(true).use_default_debug_messenger().set_debug_callback(debugCallback);
 		}
 
-		Uint32 ext_count = 0;
-		char const* const* sdl_exts = SDL_Vulkan_GetInstanceExtensions(&ext_count);
-		if (sdl_exts) {
-			for (Uint32 i = 0; i < ext_count; ++i) {
-				instbuild.enable_extension(sdl_exts[i]);
+		if (w) {
+			Uint32 ext_count = 0;
+			char const* const* sdl_exts = SDL_Vulkan_GetInstanceExtensions(&ext_count);
+			if (sdl_exts) {
+				for (Uint32 i = 0; i < ext_count; ++i) {
+					instbuild.enable_extension(sdl_exts[i]);
+				}
 			}
+		} else {
+			instbuild.set_headless();
 		}
 
 		auto instret = instbuild.build();
@@ -360,6 +364,62 @@ namespace vkwind {
 					frame_end = SDL_GetPerformanceCounter();
 					elapsed_frame_time = static_cast<double>(frame_end - current_counter) / perf_freq;
 				}
+			}
+
+			gjobs.msample();
+			gm.fend(gaiojobs.load(std::memory_order_relaxed) > 0 || !vkrenderer::g_commit_queue.empty());
+			if (gm.bquit())
+				mvkobjs.mshutdown = true;
+			FrameMark;
+		}
+	}
+
+	inline bool hinit(rvkbucket& mvkobjs, VkExtent2D ext) {
+		if (!SDL_Init(SDL_INIT_EVENTS))
+			return false;
+
+		mvkobjs.feed = true;
+		mvkobjs.ext = ext;
+		mvkobjs.cformat = VK_FORMAT_B8G8R8A8_SRGB;
+		mvkobjs.obs_target.width = ext.width;
+		mvkobjs.obs_target.height = ext.height;
+
+		auto candidate_ret = find_capable_gpu(mvkobjs, false);
+
+		if (!candidate_ret)
+			return false;
+
+		auto ctx = finalize_device(mvkobjs, candidate_ret.value());
+
+		if (!ctx.has_value())
+			return false;
+
+		mvkobjs.ctx = ctx.value();
+
+		if (!vkrenderer::init(mvkobjs)) {
+			SDL_Quit();
+			return false;
+		}
+
+		vkrenderer::setsize(mvkobjs, ext.width, ext.height);
+		return true;
+	}
+
+	inline void hloop(rvkbucket& mvkobjs, uint32_t fps) {
+		vkrenderer::initscene(mvkobjs);
+
+		const bool cap = !gm.bnocap();
+		const uint64_t t0 = SDL_GetTicksNS();
+
+		while (!mvkobjs.mshutdown) {
+			if (!vkrenderer::draw<false>(mvkobjs)) {
+				break;
+			}
+
+			if (cap) {
+				const uint64_t now = SDL_GetTicksNS() - t0;
+				const uint64_t due = (now * fps / SDL_NS_PER_SECOND + 1) * SDL_NS_PER_SECOND / fps;
+				SDL_DelayNS(due - now);
 			}
 
 			gjobs.msample();
