@@ -274,11 +274,28 @@ namespace model_manager {
 		static const std::unordered_map<std::string_view, int> SLOT_MAP = {
 			{"POSITION", 0}, {"NORMAL", 1}, {"TANGENT", 2}, {"TEXCOORD_0", 3}, {"JOINTS_0", 4}, {"WEIGHTS_0", 5}};
 
+		AssetBaker::smap skins;
+
+		if (!asset.skins.empty() && !asset.scenes.empty()) {
+			staging.isSkinned = true;
+			staging.parsed_skel = std::make_shared<ParsedSkeleton>();
+			AssetBaker::BakeSkeleton(asset, *staging.parsed_skel, 0);
+			skins = AssetBaker::mskins(asset, *staging.parsed_skel);
+		}
+
 		staging.meshes.resize(asset.meshes.size());
 		staging.strictAlignedTotalBytes = 0;
 
+		std::vector<uint32_t> mbase(asset.meshes.size());
+		uint32_t mtotal = 0;
+
 		for (size_t i = 0; i < asset.meshes.size(); ++i) {
 			const auto& inMesh = asset.meshes[i];
+			const int32_t skin = staging.isSkinned ? skins.skin[i] : -1;
+			const int32_t own = staging.isSkinned ? skins.own[i] : -1;
+			const std::vector<uint32_t>* jnum = skin >= 0 && skins.moved[skin] ? &skins.num[skin] : nullptr;
+			uint32_t ntargets = 0;
+			mbase[i] = mtotal;
 
 			for (size_t j = 0; j < inMesh.primitives.size(); ++j) {
 				const auto& inPrim = inMesh.primitives[j];
@@ -325,8 +342,12 @@ namespace model_manager {
 
 					int slot = it->second;
 
+					if (own >= 0 && slot >= 4)
+						continue;
+
+					const bool renum = slot == 4 && jnum;
 					const auto& acc = asset.accessors[attr.accessorIndex];
-					size_t byteSize = acc.count * fastgltf::getElementByteSize(acc.type, acc.componentType);
+					size_t byteSize = acc.count * (renum ? sizeof(glm::u16vec4) : fastgltf::getElementByteSize(acc.type, acc.componentType));
 					outPrim.vertexBytes[slot].resize(byteSize);
 
 					staging.strictAlignedTotalBytes += ((byteSize + 255) & ~255);
@@ -350,6 +371,14 @@ namespace model_manager {
 						fastgltf::copyFromAccessor<glm::vec4>(asset, acc, outPrim.vertexBytes[slot].data());
 					} else if (slot == 3) {
 						fastgltf::copyFromAccessor<glm::vec2>(asset, acc, outPrim.vertexBytes[slot].data());
+					} else if (renum) {
+						outPrim.meta.jointFmt = 1;
+						fastgltf::copyFromAccessor<glm::u16vec4>(asset, acc, outPrim.vertexBytes[slot].data());
+
+						auto* joints = reinterpret_cast<uint16_t*>(outPrim.vertexBytes[slot].data());
+
+						for (size_t v = 0; v < acc.count * 4; ++v)
+							joints[v] = joints[v] < jnum->size() ? static_cast<uint16_t>((*jnum)[joints[v]]) : uint16_t{0};
 					} else if (slot == 4) {
 						outPrim.meta.jointFmt = (acc.componentType == fastgltf::ComponentType::UnsignedShort) ? 1 : 0;
 
@@ -378,7 +407,32 @@ namespace model_manager {
 					}
 				}
 
+				if (own >= 0) {
+					const size_t nv = outPrim.vertexBytes[0].size() / sizeof(glm::vec3);
+					outPrim.vertexBytes[4].resize(nv * sizeof(glm::u16vec4));
+					outPrim.vertexBytes[5].resize(nv * sizeof(glm::u8vec4));
+					std::fill_n(reinterpret_cast<glm::u16vec4*>(outPrim.vertexBytes[4].data()), nv, glm::u16vec4(own, 0, 0, 0));
+					std::fill_n(reinterpret_cast<glm::u8vec4*>(outPrim.vertexBytes[5].data()), nv, glm::u8vec4(255, 0, 0, 0));
+					outPrim.meta.jointFmt = 1;
+					outPrim.meta.weightFmt = 0;
+
+					staging.strictAlignedTotalBytes += (outPrim.vertexBytes[4].size() + 255) & ~255;
+					staging.strictAlignedTotalBytes += (outPrim.vertexBytes[5].size() + 255) & ~255;
+
+					const ParsedSkeleton& skel = *staging.parsed_skel;
+					const glm::mat4& rest = skel.globalTransforms[skel.jointToNodeMap[own]];
+					const glm::vec3 lo(outPrim.meta.aabbMinX, outPrim.meta.aabbMinY, outPrim.meta.aabbMinZ);
+					const glm::vec3 hi(outPrim.meta.aabbMaxX, outPrim.meta.aabbMaxY, outPrim.meta.aabbMaxZ);
+					const glm::vec3 mid(rest * glm::vec4((lo + hi) * 0.5f, 1.0f));
+					const glm::vec3 half = (hi - lo) * 0.5f;
+					const glm::vec3 ext = glm::abs(glm::vec3(rest[0])) * half.x + glm::abs(glm::vec3(rest[1])) * half.y +
+										  glm::abs(glm::vec3(rest[2])) * half.z;
+					outPrim.meta.setAABB(mid - ext, mid + ext);
+				}
+
 				outPrim.meta.targetCount = static_cast<uint32_t>(inPrim.targets.size());
+				outPrim.meta.morphBase = mtotal;
+				ntargets = std::max(ntargets, outPrim.meta.targetCount);
 				outPrim.meta.morphDeltaIdx = 0xFFFFFFFF;
 				outPrim.meta.morphFormat = 0;
 
@@ -453,13 +507,11 @@ namespace model_manager {
 
 				staging.meshes[i].primitives.push_back(std::move(outPrim));
 			}
+
+			mtotal += ntargets;
 		}
 
-		if (!asset.skins.empty() && !asset.scenes.empty()) {
-			staging.isSkinned = true;
-			staging.parsed_skel = std::make_unique<ParsedSkeleton>();
-			AssetBaker::BakeSkeleton(asset, *staging.parsed_skel, 0);
-
+		if (staging.isSkinned) {
 			std::vector<glm::mat4> savedRestPose(staging.parsed_skel->nodeCount);
 			std::memcpy(savedRestPose.data(), staging.parsed_skel->localTransforms.get(), staging.parsed_skel->nodeCount * sizeof(glm::mat4));
 
@@ -698,6 +750,36 @@ namespace model_manager {
 
 			std::memcpy(staging.parsed_skel->localTransforms.get(), savedRestPose.data(), staging.parsed_skel->nodeCount * sizeof(glm::mat4));
 			staging.parsed_skel->UpdateGlobalMatrices();
+
+			staging.rig = rparse(jsonChunk, asset, *staging.parsed_skel, mbase);
+
+			if (staging.rig) {
+				const ParsedSkeleton& skel = *staging.parsed_skel;
+
+				AnimPoolData pose{};
+				pose.name = "pose";
+				pose.skeletonSignature = GenerateSkeletonSignature(skel);
+				pose.nodeCount = skel.nodeCount;
+				pose.jointCount = skel.jointCount;
+				pose.frameCount = 1;
+				pose.duration = 1.0f;
+				pose.pipelineFlags = ANIM_FLAG_CPU_EVAL;
+				pose.domain = ExecutionDomain::CPU_EVAL;
+				pose.retainCpuData = true;
+				pose.baseSkeleton = staging.parsed_skel;
+				pose.globalTransforms.resize(skel.nodeCount, glm::mat4(1.0f));
+				pose.localTracks.resize(skel.nodeCount);
+
+				for (uint32_t n = 0; n < skel.nodeCount; ++n) {
+					const glm::mat4& m = skel.localTransforms[n];
+					LocalTRS& trs = pose.localTracks[n];
+					trs.T = glm::vec3(m[3]);
+					trs.R = rrot(m);
+					trs.S = glm::vec3(glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2])));
+				}
+
+				staging.parsedPools.insert(staging.parsedPools.begin(), std::move(pose));
+			}
 		}
 
 		SDL_free(fileData);
@@ -1067,6 +1149,7 @@ namespace model_manager {
 
 			CPUModelAsset cpuAsset;
 			cpuAsset.isSkinned = staging.isSkinned;
+			cpuAsset.rig = std::move(staging.rig);
 			cpuAsset.geometryVBO = modelVbo;
 			cpuAsset.defaultClips = std::move(committedHandles);
 			cpuAsset.textures = std::move(model_textures);

@@ -63,6 +63,7 @@ struct PrimitiveMetadata {
 	float aabbMaxX = 0.0f;
 	float aabbMaxY = 0.0f;
 	float aabbMaxZ = 0.0f;
+	uint32_t morphBase = 0;
 	void setAABB(glm::vec3 min, glm::vec3 max) {
 		aabbMinX = min.x;
 		aabbMinY = min.y;

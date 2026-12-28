@@ -159,6 +159,7 @@ struct PrimitiveMetadata {
   float aabbMaxX;
   float aabbMaxY;
   float aabbMaxZ;
+  uint morphBase;
   float3 GetMin() { return float3(aabbMinX, aabbMinY, aabbMinZ); }
   float3 GetMax() { return float3(aabbMaxX, aabbMaxY, aabbMaxZ); }
 };
@@ -526,16 +527,18 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
   //                255.0;
   //   }
   // }
-  if (prim.targetCount > 0 && prim.morphDeltaIdx != 0xFFFFFFFF) {
+  if (prim.targetCount > 0 && prim.morphDeltaIdx != 0xFFFFFFFF &&
+      inst.morphWeightOffset != 0xFFFFFFFF) {
     uint bytesPerComponent =
         (prim.morphFormat == 2) ? 1 : ((prim.morphFormat == 1) ? 2 : 4);
     uint targetByteSize = prim.vertexCount * bytesPerComponent * 3;
+    uint weightBase = inst.morphWeightOffset + prim.morphBase;
 
     float3 morphPosDelta = float3(0.0);
     float3 morphNormDelta = float3(0.0);
 
     for (uint t = 0; t < prim.targetCount; t++) {
-      float weight = morphWeights[pc.frameIndex][inst.morphWeightOffset + t];
+      float weight = morphWeights[pc.frameIndex][weightBase + t];
 
       if (abs(weight) > 0.001) {
         uint targetBaseOffset = prim.morphDeltaIdx + (t * targetByteSize * 2);

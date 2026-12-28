@@ -4,6 +4,7 @@
 #include <core/scene.hpp>
 #include <anim/flatskelly.hpp>
 #include <anim/baker2.hpp>
+#include <anim/rig.hpp>
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>
 #include <fastgltf/types.hpp>
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <span>
 #include <unordered_map>
 #include <vulkan/vulkan.h>
 #include <core/scene.hpp>
@@ -182,7 +184,7 @@ namespace model_manager {
 		float currentBlendTime = 0.0f;
 		alignas(16) std::array<PoolBlendLayer, MAX_BLEND_LAYERS> blendLayers{};
 
-		std::shared_ptr<FlatSkeleton> baseSkeleton;
+		std::shared_ptr<ParsedSkeleton> baseSkeleton;
 
 		std::vector<LocalTRS> localTracks;
 		std::vector<glm::mat4> globalTransforms;
@@ -559,6 +561,7 @@ namespace model_manager {
 	struct CPUModelAsset {
 		bool isSkinned = false;
 		std::unique_ptr<FlatSkeleton> baseSkeleton;
+		std::unique_ptr<vrig> rig;
 		std::vector<uint32_t> defaultClips;
 		GpuBuffer geometryVBO;
 		std::vector<texdata> textures;
@@ -640,7 +643,8 @@ namespace model_manager {
 		std::vector<StagingTexture> textures;
 
 		bool isSkinned = false;
-		std::unique_ptr<ParsedSkeleton> parsed_skel;
+		std::shared_ptr<ParsedSkeleton> parsed_skel;
+		std::unique_ptr<vrig> rig;
 		std::vector<AnimPoolData> parsedPools;
 
 		size_t strictAlignedTotalBytes = 0;
@@ -680,6 +684,70 @@ namespace model_manager {
 			return handle != 0xFFFFFFFF;
 		}
 	};
+
+	struct rinst {
+		Entity ent;
+		uint32_t pool;
+		const vrig* rig;
+	};
+
+	inline std::vector<rinst> g_rigs;
+
+	void rset(uint32_t pool, uint32_t node, const glm::quat& q);
+	std::span<float> rweights(Entity e);
+	void rfk(uint32_t pool, uint32_t frame);
+
+	inline void rturn(const rinst& r, hbone b, glm::quat q) {
+		const auto i = static_cast<size_t>(b);
+		const int32_t n = r.rig->node[i];
+
+		if (n < 0)
+			return;
+
+		if (r.rig->back) {
+			q.x = -q.x;
+			q.z = -q.z;
+		}
+
+		const glm::quat& up = r.rig->up[i];
+		rset(r.pool, static_cast<uint32_t>(n), glm::conjugate(up) * q * up * r.rig->rest[i]);
+	}
+
+	inline void rmorph(const rinst& r, std::span<const float> w) {
+		const std::span<float> out = rweights(r.ent);
+
+		if (out.empty())
+			return;
+
+		std::ranges::fill(out, 0.0f);
+
+		const size_t n = std::min(w.size(), r.rig->ctl.size());
+
+		for (size_t i = 0; i < n; ++i) {
+			const mctl& c = r.rig->ctl[i];
+			const float v = c.bin ? static_cast<float>(w[i] >= 0.5f) : w[i];
+
+			if (v == 0.0f)
+				continue;
+
+			for (const mbind& m : std::span(r.rig->bind).subspan(c.first, c.n))
+				out[m.slot] += v * m.w;
+		}
+
+		for (float& x : out)
+			x = std::min(x, 1.0f);
+	}
+
+	inline void reval(uint32_t frame) {
+		uint32_t last = 0xFFFFFFFF;
+
+		for (const rinst& r : g_rigs) {
+			if (r.pool != last)
+				rfk(r.pool, frame);
+
+			last = r.pool;
+		}
+	}
 
 
 	struct Registry {
@@ -743,12 +811,16 @@ namespace model_manager {
 			if (modelID != 0xFFFFFFFF && modelID < g_assets.models.size()) {
 				const ModelMetadata& meta = g_assets.models[modelID];
 
-				if (meta.primitiveCount > 0) {
-					target_count = g_assets.primitives[meta.firstPrimitiveIndex].targetCount;
+				for (uint32_t i = 0; i < meta.primitiveCount; ++i) {
+					const PrimitiveMetadata& prim = g_assets.primitives[meta.firstPrimitiveIndex + i];
+					target_count = std::max(target_count, prim.morphBase + prim.targetCount);
 				}
 			}
 
-			morph_weight_offsets[dense_idx] = static_cast<uint32_t>(flat_morph_weights.size());
+			const bool fits = flat_morph_weights.size() + target_count <= rview::anim::maxmorphs;
+			target_count = fits ? target_count : 0;
+
+			morph_weight_offsets[dense_idx] = fits ? static_cast<uint32_t>(flat_morph_weights.size()) : 0xFFFFFFFF;
 			morph_weight_counts[dense_idx] = target_count;
 			flat_morph_weights.insert(flat_morph_weights.end(), target_count, 0.0f);
 
@@ -773,7 +845,7 @@ namespace model_manager {
 				uint32_t active_count = g_scene.entity_count.load(std::memory_order_relaxed);
 
 				for (uint32_t i = 0; i < active_count; ++i) {
-					if (morph_weight_offsets[i] > del_off) {
+					if (morph_weight_offsets[i] > del_off && morph_weight_offsets[i] != 0xFFFFFFFF) {
 						morph_weight_offsets[i] -= del_cnt;
 					}
 				}
@@ -914,9 +986,9 @@ namespace model_manager {
 		if (!pool->baseSkeleton)
 			return;
 
-		const int32_t* parents = pool->baseSkeleton->parentIndices.data();
-		const uint32_t* jointToNode = pool->baseSkeleton->jointToNodeMap.data();
-		const glm::mat4* inverseBinds = pool->baseSkeleton->inverseBindMatrices.data();
+		const int32_t* parents = pool->baseSkeleton->parentIndices.get();
+		const uint32_t* jointToNode = pool->baseSkeleton->jointToNodeMap.get();
+		const glm::mat4* inverseBinds = pool->baseSkeleton->inverseBindMatrices.get();
 		glm::mat4* outGlobals = pool->globalTransforms.data();
 
 		uint32_t b_count = pool->nodeCount;
@@ -924,8 +996,10 @@ namespace model_manager {
 		uint32_t offset = pool->globalJointOffset;
 
 		for (uint32_t b = 0; b < b_count; ++b) {
-			glm::mat4 localMat =
-				glm::translate(glm::mat4(1.0f), locals[b].T) * glm::mat4_cast(locals[b].R) * glm::scale(glm::mat4(1.0f), locals[b].S);
+			const LocalTRS& l = locals[b];
+			const glm::mat3 rot = glm::mat3_cast(l.R);
+			const glm::mat4 localMat(
+				glm::vec4(rot[0] * l.S.x, 0.0f), glm::vec4(rot[1] * l.S.y, 0.0f), glm::vec4(rot[2] * l.S.z, 0.0f), glm::vec4(l.T, 1.0f));
 			int32_t parent = parents[b];
 
 			if (parent >= 0) {

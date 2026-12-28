@@ -1479,10 +1479,14 @@ void vkrenderer::commitspawn(rvkbucket& mvkobjs, VkCommandBuffer c, model_manage
 	}
 	uint32_t modelID = drop.assignedModelID;
 	uint32_t defaultPool = drop.defaultPool;
+	const model_manager::vrig* rig = nullptr;
 
 	auto it = model_manager::g_cpuModels.find(modelID);
 	if (it != model_manager::g_cpuModels.end()) {
 		it->second.refCount += drop.requested_instances;
+
+		if (defaultPool != model_manager::FALLBACK_POOL_HANDLE)
+			rig = it->second.rig.get();
 	}
 
 	for (uint32_t i = 0; i < drop.requested_instances; ++i) {
@@ -1492,6 +1496,9 @@ void vkrenderer::commitspawn(rvkbucket& mvkobjs, VkCommandBuffer c, model_manage
 
 		uint32_t dense_idx = model_manager::g_registry.get_dense_index(new_ent);
 		g_scene.poolHandles[dense_idx] = defaultPool;
+
+		if (rig)
+			model_manager::g_rigs.push_back({new_ent, defaultPool, rig});
 
 		if (drop.demo_modifier) {
 			drop.demo_modifier(i, drop.requested_instances, new_ent, drop.spawn_position);
@@ -1862,6 +1869,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	if (anim_quiet) {
 		for (auto& kill : g_kill_queue) {
+			std::erase_if(model_manager::g_rigs, [&kill](const model_manager::rinst& r) { return r.ent.handle == kill.entity.handle; });
 			model_manager::g_registry.destroy_entity(kill.entity);
 			auto it = model_manager::g_cpuModels.find(kill.modelID);
 
@@ -2082,6 +2090,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	if (model_manager::g_anim_jobs_pending[read_frame].load(std::memory_order_acquire) == 0) {
 		model_manager::CatchUpPools(read_frame);
 		model_manager::UpdateAttachments();
+		model_manager::reval(read_frame);
 		model_manager::upload_joint_matrices(mvkobjs, read_frame);
 	}
 

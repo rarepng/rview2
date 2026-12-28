@@ -1,20 +1,24 @@
 #include <client/hooks.hpp>
 #include <client/jboot.hpp>
+#include <model_manager.hpp>
 #include <vkwind.hpp>
 #include <dbg/trace.hpp>
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string_view>
+#include <vector>
 
 struct hcfg {
 	VkExtent2D ext{1920, 1080};
 	uint32_t fps{60};
 	const char* scene{"boot.json"};
+	bool rtest{false};
 };
 
 static hcfg ghcfg;
@@ -23,8 +27,51 @@ void client::boot(rvkbucket& mvkobjs) {
 	client::jboot(mvkobjs, ghcfg.scene);
 }
 void client::event(rvkbucket&, const SDL_Event&) {}
+
+static void rtest() {
+	if (model_manager::g_rigs.empty())
+		return;
+
+	using enum model_manager::hbone;
+
+	static const uint64_t t0 = SDL_GetTicksNS();
+	static uint64_t shown = UINT64_MAX;
+	static std::vector<float> w;
+
+	const model_manager::rinst& r = model_manager::g_rigs.front();
+	const double t = static_cast<double>(SDL_GetTicksNS() - t0) * 1e-9;
+	const auto turn = [](double deg, const glm::vec3& axis) { return glm::angleAxis(glm::radians(static_cast<float>(deg)), axis); };
+	const glm::vec3 x(1.0f, 0.0f, 0.0f);
+	const glm::vec3 y(0.0f, 1.0f, 0.0f);
+	const glm::vec3 z(0.0f, 0.0f, 1.0f);
+
+	model_manager::rturn(r, leftUpperArm, turn(-70.0, z));
+	model_manager::rturn(r, rightUpperArm, turn(70.0, z));
+	model_manager::rturn(r, head, turn(30.0 * std::sin(t), y) * turn(15.0 * std::sin(0.7 * t), x));
+
+	const auto& ctl = r.rig->ctl;
+
+	if (ctl.empty())
+		return;
+
+	const auto sec = static_cast<uint64_t>(t);
+	const size_t i = sec % ctl.size();
+
+	w.assign(ctl.size(), 0.0f);
+	w[i] = 1.0f - std::abs(2.0f * static_cast<float>(t - static_cast<double>(sec)) - 1.0f);
+	model_manager::rmorph(r, w);
+
+	if (shown != sec) {
+		shown = sec;
+		std::fprintf(stderr, "rigtest: %s\n", ctl[i].name.c_str());
+	}
+}
+
 void client::frame(rvkbucket&) {
 	vkrenderer::persviewproj.at(0) = vkcam::getview();
+
+	if (ghcfg.rtest)
+		rtest();
 }
 void client::ui(rvkbucket&, VkCommandBuffer) {}
 void client::quit(rvkbucket&) {}
@@ -38,8 +85,17 @@ static uint32_t pnum(const char*& p) {
 static hcfg hargs(int argc, char** argv) {
 	hcfg c;
 
-	for (int i = 1; i + 1 < argc; ++i) {
+	for (int i = 1; i < argc; ++i) {
 		const std::string_view a = argv[i];
+
+		if (a == "--rigtest") {
+			c.rtest = true;
+			continue;
+		}
+
+		if (i + 1 == argc)
+			break;
+
 		const char* v = argv[i + 1];
 		bool ok = true;
 
