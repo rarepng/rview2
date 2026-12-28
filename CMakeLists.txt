@@ -504,6 +504,43 @@ if(NOT ANDROID)
 	target_link_libraries(arpg PRIVATE arpgsim rview2_engine rview2_main)
 endif()
 
+if(NOT ANDROID)
+	set(ORT_VERSION "1.32.0")
+	if(WIN32)
+		set(ORT_PKG "onnxruntime-win-x64-${ORT_VERSION}.zip")
+		set(ORT_SRC "onnxruntime.dll")
+		set(ORT_DLL "onnxruntime.dll")
+	else()
+		set(ORT_PKG "onnxruntime-linux-x64-${ORT_VERSION}.tgz")
+		set(ORT_SRC "libonnxruntime.so.${ORT_VERSION}")
+		set(ORT_DLL "libonnxruntime.so")
+	endif()
+
+	cpmaddpackage(
+		NAME
+		ort
+		VERSION
+		${ORT_VERSION}
+		URL
+		"https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${ORT_PKG}"
+		DOWNLOAD_ONLY
+		YES)
+
+	add_library(face OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/client/face/track.cpp")
+	target_include_directories(face SYSTEM PRIVATE "${ort_SOURCE_DIR}/include")
+	target_link_libraries(face PRIVATE rview2_engine)
+
+	add_executable(facetest "${CMAKE_CURRENT_SOURCE_DIR}/client/facetest/main.cpp")
+	target_compile_definitions(facetest PRIVATE SDL_MAIN_HANDLED)
+	target_link_libraries(facetest PRIVATE face rview2_engine)
+	add_custom_command(
+		TARGET facetest
+		POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ort_SOURCE_DIR}/lib/${ORT_SRC}"
+				"$<TARGET_FILE_DIR:facetest>/${ORT_DLL}"
+		VERBATIM)
+endif()
+
 include(CMakeLocal.txt OPTIONAL)
 
 target_compile_definitions(
@@ -740,6 +777,7 @@ add_dependencies(rview2 assets)
 if(NOT ANDROID)
 	add_dependencies(arpg assets)
 	add_dependencies(headless assets)
+	add_dependencies(facetest assets)
 endif()
 
 add_custom_target(
