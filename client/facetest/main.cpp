@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <string_view>
 #include <thread>
 
@@ -67,17 +68,19 @@ namespace {
 		static char buf[1 << 14];
 		const glm::vec3 f = p.rot * glm::vec3(0.0f, 0.0f, 1.0f);
 		const glm::vec3 u = p.rot * glm::vec3(0.0f, 1.0f, 0.0f);
-		int n = 0;
+		char* at = buf;
 
-		const auto put = [&]<typename... A>(const char* s, A... a) { n += std::snprintf(buf + n, sizeof(buf) - n, s, a...); };
+		const auto put = [&]<typename... A>(std::format_string<const A&...> s, const A&... a) {
+			at = std::format_to_n(at, buf + sizeof(buf) - at, s, a...).out;
+		};
 
-		put("\x1b[?7l\x1b[K\n%-9s%6.1f pictures/s   age %6.2f ms\x1b[K\naverage ms", STATES[static_cast<size_t>(face::state())], hz, age);
+		put("\x1b[?7l\x1b[K\n{:<9}{:6.1f} pictures/s   age {:6.2f} ms\x1b[K\naverage ms", STATES[static_cast<size_t>(face::state())], hz, age);
 		for (size_t i = 0; i < ms.size(); ++i)
-			put("   %s %6.2f", STAGES[i], ms[i].avg());
-		put("\x1b[K\n%s", "worst ms  ");
+			put("   {} {:6.2f}", STAGES[i], ms[i].avg());
+		put("\x1b[K\nworst ms  ");
 		for (size_t i = 0; i < ms.size(); ++i)
-			put("   %s %6.2f", STAGES[i], ms[i].worst);
-		put("\x1b[K\nyaw %6.1f   pitch %6.1f   roll %6.1f   pos %6.2f %6.2f %6.2f\x1b[K\n",
+			put("   {} {:6.2f}", STAGES[i], ms[i].worst);
+		put("\x1b[K\nyaw {:6.1f}   pitch {:6.1f}   roll {:6.1f}   pos {:6.2f} {:6.2f} {:6.2f}\x1b[K\n",
 			glm::degrees(std::atan2(f.x, f.z)),
 			glm::degrees(-std::asin(std::clamp(f.y, -1.0f, 1.0f))),
 			glm::degrees(std::atan2(-u.x, u.y)),
@@ -88,13 +91,13 @@ namespace {
 		for (int r = 0; r < ROWS; ++r) {
 			for (int i = r; i < face::NSHAPES; i += ROWS) {
 				const int bar = static_cast<int>(std::clamp(p.shape[i], 0.0f, 1.0f) * 10.0f + 0.5f);
-				put("%-19.*s %-10.*s %5.2f  ", static_cast<int>(face::names[i].size()), face::names[i].data(), bar, "##########", p.shape[i]);
+				put("{:<19} {:<10.{}} {:5.2f}  ", face::names[i], "##########", bar, p.shape[i]);
 			}
-			put("\x1b[K%s", "\n");
+			put("\x1b[K\n");
 		}
-		put("\x1b[?7h\x1b[%dA", TALL);
+		put("\x1b[?7h\x1b[{}A", TALL);
 
-		std::fwrite(buf, 1, static_cast<size_t>(n), stdout);
+		std::fwrite(buf, 1, static_cast<size_t>(at - buf), stdout);
 		std::fflush(stdout);
 	}
 }
@@ -122,7 +125,7 @@ int main(int argc, char** argv) {
 	}
 
 	if (std::string_view(SDL_GetPlatform()) == "Windows") {
-		[[maybe_unused]] const int vt = std::system("");
+		const int _ = std::system("");
 	}
 
 	if (SDL_InitSubSystem(SDL_INIT_CAMERA))

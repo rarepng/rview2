@@ -2,6 +2,7 @@
 #include <anim/rig.hpp>
 #include <simdjson.h>
 #include <algorithm>
+#include <ranges>
 #include <unordered_map>
 #include <utility>
 
@@ -183,21 +184,12 @@ namespace model_manager {
 
 		std::unordered_map<std::string_view, uint32_t> seen;
 		std::vector<std::pair<uint32_t, uint32_t>> found;
-		size_t m = 0;
 
-		for (dom::element e : meshes) {
-			if (m >= nt.size())
-				break;
-
+		for (const auto [e, n, base] : std::views::zip(meshes, nt, mbase)) {
 			dom::array names;
 
 			if (!e["extras"]["targetNames"].get(names) || !e["primitives"].at(0)["extras"]["targetNames"].get(names)) {
-				uint32_t t = 0;
-
-				for (dom::element s : names) {
-					if (t >= nt[m])
-						break;
-
+				for (const auto [s, slot] : std::views::zip(names, std::views::iota(base, base + n))) {
 					std::string_view name;
 
 					if (!s.get(name)) {
@@ -207,14 +199,10 @@ namespace model_manager {
 							rig->ctl.push_back({std::string(name), 0, 0, false});
 
 						++rig->ctl[it->second].n;
-						found.emplace_back(it->second, mbase[m] + t);
+						found.emplace_back(it->second, slot);
 					}
-
-					++t;
 				}
 			}
-
-			++m;
 		}
 
 		auto at = static_cast<uint32_t>(rig->bind.size());

@@ -14,6 +14,7 @@
 #include <initializer_list>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -61,6 +62,12 @@ namespace face {
 		constexpr size_t EARL = std::ranges::find(STIFF, 454) - STIFF.begin();
 		static_assert(EARR < STIFF.size() && EARL < STIFF.size());
 
+		constexpr auto slip = [](const auto& t) -> size_t {
+			return std::ranges::adjacent_find(t, [](int a, int b) { return a < 0 || b <= a || b >= NPTS; }) - t.begin();
+		};
+		static_assert(slip(FEED) == FEED.size());
+		static_assert(slip(STIFF) == STIFF.size());
+
 		enum struct rim : uint8_t { black, edge };
 
 		struct quad {
@@ -106,7 +113,10 @@ namespace face {
 			size_t rank;
 			std::array<int64_t, 4> dim;
 
-			template <size_t N, std::same_as<int>... D> want(float (&b)[N], D... d) : buf(b), n(N), rank(sizeof...(D)), dim{d...} {}
+			template <size_t N, std::same_as<int>... D> consteval want(float (&b)[N], D... d) : buf(b), n(N), rank(sizeof...(D)), dim{d...} {
+				if (rank && (1uz * ... * d) != N)
+					std::unreachable();
+			}
 		};
 
 		struct dims {
@@ -305,6 +315,7 @@ namespace face {
 		template <SDL_PixelFormat F, int N, rim R> void crop(const SDL_Surface& p, const quad& q, float* __restrict dst) {
 			constexpr bool isrgb = F == SDL_PIXELFORMAT_XRGB8888;
 			constexpr bool isyuy = F == SDL_PIXELFORMAT_YUY2;
+			static_assert(isrgb || isyuy || F == SDL_PIXELFORMAT_NV12);
 			constexpr int STEP = isrgb ? 4 : isyuy ? 2 : 1;
 			constexpr int NEXT = isyuy ? 16 : 8;
 			constexpr int UAT = isyuy ? 8 : 0;
@@ -617,7 +628,7 @@ namespace face {
 			}
 
 			const bool raw = !trk.out.found;
-			const float dt = t > trk.out.t ? static_cast<float>(t - trk.out.t) * 1e-9f : 0.0f;
+			const float dt = static_cast<float>(std::saturating_sub(t, trk.out.t)) * 1e-9f;
 
 			if (!timed(3, [&] { return shapes(dt, raw); }))
 				return;
@@ -739,10 +750,8 @@ namespace face {
 				go(*pic, t);
 				SDL_ReleaseCameraFrame(cam, pic);
 
-				const uint64_t due = came + gap - EARLY;
-				const uint64_t end = SDL_GetTicksNS();
-				if (due > end)
-					SDL_DelayNS(due - end);
+				if (const uint64_t rest = std::saturating_sub(came + gap - EARLY, SDL_GetTicksNS()))
+					SDL_DelayNS(rest);
 			}
 		}
 

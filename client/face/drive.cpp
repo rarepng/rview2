@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <cstring>
 #include <numbers>
-#include <numeric>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -58,10 +57,11 @@ namespace face {
 		};
 
 		constexpr auto flip = [] {
-			std::array<uint8_t, NSHAPES> t{};
-			std::iota(t.begin(), t.end(), uint8_t{0});
+			constexpr auto n = std::ranges::count_if(names, [](std::string_view s) { return s.ends_with("Left"); });
+			std::array<std::pair<uint8_t, uint8_t>, n> t{};
+			auto to = t.begin();
 
-			for (size_t i = 0; i < t.size(); ++i) {
+			for (size_t i = 0; i < names.size(); ++i) {
 				if (!names[i].ends_with("Left"))
 					continue;
 
@@ -71,7 +71,7 @@ namespace face {
 				while (!names[j].starts_with(stem) || names[j].substr(stem.size()) != "Right")
 					++j;
 
-				std::swap(t[i], t[j]);
+				*to++ = {i, j};
 			}
 
 			return t;
@@ -180,10 +180,8 @@ namespace face {
 
 		if (fpose p; latest(p) && p.found) {
 			if (mirror) {
-				const auto o = p.shape;
-
-				for (size_t i = 0; i < o.size(); ++i)
-					p.shape[i] = o[flip[i]];
+				for (const auto [a, b] : flip)
+					std::swap(p.shape[a], p.shape[b]);
 
 				p.rot.y = -p.rot.y;
 				p.rot.z = -p.rot.z;
