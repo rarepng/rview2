@@ -526,7 +526,9 @@ if(NOT ANDROID)
 		DOWNLOAD_ONLY
 		YES)
 
-	add_library(face OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/client/face/track.cpp")
+	add_library(
+		face
+		OBJECT "${CMAKE_CURRENT_SOURCE_DIR}/client/face/track.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/client/face/drive.cpp")
 	target_include_directories(face SYSTEM PRIVATE "${ort_SOURCE_DIR}/include")
 	target_link_libraries(face PRIVATE rview2_engine)
 
@@ -536,9 +538,17 @@ if(NOT ANDROID)
 	add_custom_command(
 		TARGET facetest
 		POST_BUILD
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ort_SOURCE_DIR}/lib/${ORT_SRC}"
-				"$<TARGET_FILE_DIR:facetest>/${ORT_DLL}"
+		COMMAND
+			${CMAKE_COMMAND} -E copy_if_different "${ort_SOURCE_DIR}/lib/${ORT_SRC}" "$<TARGET_FILE_DIR:facetest>/${ORT_DLL}"
 		VERBATIM)
+	target_link_libraries(headless PRIVATE face)
+	add_custom_command(
+		TARGET headless
+		POST_BUILD
+		COMMAND
+			${CMAKE_COMMAND} -E copy_if_different "${ort_SOURCE_DIR}/lib/${ORT_SRC}" "$<TARGET_FILE_DIR:headless>/${ORT_DLL}"
+		VERBATIM)
+	install(FILES "${ort_SOURCE_DIR}/lib/${ORT_SRC}" DESTINATION $<CONFIG> RENAME "${ORT_DLL}")
 endif()
 
 include(CMakeLocal.txt OPTIONAL)

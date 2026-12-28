@@ -8,13 +8,12 @@
 namespace model_manager {
 
 	// VRM afaik
-	
-	static constexpr std::array<std::string_view, NHBONES> HNAMES{
-		"hips", "spine", "chest", "upperChest", "neck", "head", "jaw", "leftEye", "rightEye",
-		"leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand",
-		"rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand",
-		"leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes",
-		"rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes"};
+
+	static constexpr std::array<std::string_view, NHBONES> HNAMES{"hips",		   "spine",			"chest",		 "upperChest",	  "neck",
+																  "head",		   "jaw",			"leftEye",		 "rightEye",	  "leftShoulder",
+																  "leftUpperArm",  "leftLowerArm",	"leftHand",		 "rightShoulder", "rightUpperArm",
+																  "rightLowerArm", "rightHand",		"leftUpperLeg",	 "leftLowerLeg",  "leftFoot",
+																  "leftToes",	   "rightUpperLeg", "rightLowerLeg", "rightFoot",	  "rightToes"};
 	static_assert(HNAMES.back() == "rightToes");
 
 	static constexpr std::array<std::pair<std::string_view, std::string_view>, 14> PNAMES{{

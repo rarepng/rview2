@@ -55,8 +55,8 @@ namespace {
 			for (int k = 0; all && k < m; ++k) {
 				const SDL_CameraSpec& s = *all[k];
 				const double hz = s.framerate_denominator ? static_cast<double>(s.framerate_numerator) / s.framerate_denominator : 0.0;
-				std::printf("  %-8s%5dx%-5d%6.2f%s", SDL_GetPixelFormatName(s.format) + PREFIX, s.width, s.height, hz,
-					k % 4 == 3 || k + 1 == m ? "\n" : "");
+				std::printf(
+					"  %-8s%5dx%-5d%6.2f%s", SDL_GetPixelFormatName(s.format) + PREFIX, s.width, s.height, hz, k % 4 == 3 || k + 1 == m ? "\n" : "");
 			}
 			SDL_free(all);
 		}
@@ -69,9 +69,7 @@ namespace {
 		const glm::vec3 u = p.rot * glm::vec3(0.0f, 1.0f, 0.0f);
 		int n = 0;
 
-		const auto put = [&]<typename... A>(const char* s, A... a) {
-			n += std::snprintf(buf + n, sizeof(buf) - n, s, a...);
-		};
+		const auto put = [&]<typename... A>(const char* s, A... a) { n += std::snprintf(buf + n, sizeof(buf) - n, s, a...); };
 
 		put("\x1b[?7l\x1b[K\n%-9s%6.1f pictures/s   age %6.2f ms\x1b[K\naverage ms", STATES[static_cast<size_t>(face::state())], hz, age);
 		for (size_t i = 0; i < ms.size(); ++i)
@@ -83,7 +81,9 @@ namespace {
 			glm::degrees(std::atan2(f.x, f.z)),
 			glm::degrees(-std::asin(std::clamp(f.y, -1.0f, 1.0f))),
 			glm::degrees(std::atan2(-u.x, u.y)),
-			p.pos.x, p.pos.y, p.pos.z);
+			p.pos.x,
+			p.pos.y,
+			p.pos.z);
 
 		for (int r = 0; r < ROWS; ++r) {
 			for (int i = r; i < face::NSHAPES; i += ROWS) {

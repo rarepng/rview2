@@ -425,8 +425,8 @@ namespace model_manager {
 					const glm::vec3 hi(outPrim.meta.aabbMaxX, outPrim.meta.aabbMaxY, outPrim.meta.aabbMaxZ);
 					const glm::vec3 mid(rest * glm::vec4((lo + hi) * 0.5f, 1.0f));
 					const glm::vec3 half = (hi - lo) * 0.5f;
-					const glm::vec3 ext = glm::abs(glm::vec3(rest[0])) * half.x + glm::abs(glm::vec3(rest[1])) * half.y +
-										  glm::abs(glm::vec3(rest[2])) * half.z;
+					const glm::vec3 ext =
+						glm::abs(glm::vec3(rest[0])) * half.x + glm::abs(glm::vec3(rest[1])) * half.y + glm::abs(glm::vec3(rest[2])) * half.z;
 					outPrim.meta.setAABB(mid - ext, mid + ext);
 				}
 

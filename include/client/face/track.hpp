@@ -10,18 +10,15 @@ namespace face {
 
 	// ARKIT
 	inline constexpr std::array<std::string_view, NSHAPES> names{
-		"tongueOut", "browDownLeft", "browDownRight", "browInnerUp", "browOuterUpLeft", "browOuterUpRight",
-		"cheekPuff", "cheekSquintLeft", "cheekSquintRight",
-		"eyeBlinkLeft", "eyeBlinkRight", "eyeLookDownLeft", "eyeLookDownRight", "eyeLookInLeft", "eyeLookInRight",
-		"eyeLookOutLeft", "eyeLookOutRight", "eyeLookUpLeft", "eyeLookUpRight",
-		"eyeSquintLeft", "eyeSquintRight", "eyeWideLeft", "eyeWideRight",
-		"jawForward", "jawLeft", "jawOpen", "jawRight",
-		"mouthClose", "mouthDimpleLeft", "mouthDimpleRight", "mouthFrownLeft", "mouthFrownRight", "mouthFunnel", "mouthLeft",
-		"mouthLowerDownLeft", "mouthLowerDownRight", "mouthPressLeft", "mouthPressRight", "mouthPucker", "mouthRight",
-		"mouthRollLower", "mouthRollUpper", "mouthShrugLower", "mouthShrugUpper", "mouthSmileLeft", "mouthSmileRight",
-		"mouthStretchLeft", "mouthStretchRight", "mouthUpperUpLeft", "mouthUpperUpRight",
-		"noseSneerLeft", "noseSneerRight"
-	};
+		"tongueOut",		"browDownLeft",		 "browDownRight",	 "browInnerUp",		"browOuterUpLeft",	  "browOuterUpRight",
+		"cheekPuff",		"cheekSquintLeft",	 "cheekSquintRight", "eyeBlinkLeft",	"eyeBlinkRight",	  "eyeLookDownLeft",
+		"eyeLookDownRight", "eyeLookInLeft",	 "eyeLookInRight",	 "eyeLookOutLeft",	"eyeLookOutRight",	  "eyeLookUpLeft",
+		"eyeLookUpRight",	"eyeSquintLeft",	 "eyeSquintRight",	 "eyeWideLeft",		"eyeWideRight",		  "jawForward",
+		"jawLeft",			"jawOpen",			 "jawRight",		 "mouthClose",		"mouthDimpleLeft",	  "mouthDimpleRight",
+		"mouthFrownLeft",	"mouthFrownRight",	 "mouthFunnel",		 "mouthLeft",		"mouthLowerDownLeft", "mouthLowerDownRight",
+		"mouthPressLeft",	"mouthPressRight",	 "mouthPucker",		 "mouthRight",		"mouthRollLower",	  "mouthRollUpper",
+		"mouthShrugLower",	"mouthShrugUpper",	 "mouthSmileLeft",	 "mouthSmileRight", "mouthStretchLeft",	  "mouthStretchRight",
+		"mouthUpperUpLeft", "mouthUpperUpRight", "noseSneerLeft",	 "noseSneerRight"};
 	static_assert(names.back() == "noseSneerRight");
 
 	enum struct fstate : uint8_t { off, loading, nocam, looking, tracking };

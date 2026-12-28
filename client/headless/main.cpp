@@ -1,3 +1,5 @@
+#include <client/face/drive.hpp>
+#include <client/face/track.hpp>
 #include <client/hooks.hpp>
 #include <client/jboot.hpp>
 #include <model_manager.hpp>
@@ -19,6 +21,9 @@ struct hcfg {
 	uint32_t fps{60};
 	const char* scene{"boot.json"};
 	bool rtest{false};
+	bool face{false};
+	bool mirror{false};
+	uint32_t cam{0};
 };
 
 static hcfg ghcfg;
@@ -72,9 +77,14 @@ void client::frame(rvkbucket&) {
 
 	if (ghcfg.rtest)
 		rtest();
+	else if (ghcfg.face && !model_manager::g_rigs.empty())
+		face::drive(model_manager::g_rigs.front(), static_cast<float>(rview::core::tickdiff), ghcfg.mirror);
 }
 void client::ui(rvkbucket&, VkCommandBuffer) {}
-void client::quit(rvkbucket&) {}
+void client::quit(rvkbucket&) {
+	if (ghcfg.face)
+		face::stop();
+}
 
 static uint32_t pnum(const char*& p) {
 	uint32_t n = 0;
@@ -93,6 +103,16 @@ static hcfg hargs(int argc, char** argv) {
 			continue;
 		}
 
+		if (a == "--face") {
+			c.face = true;
+			continue;
+		}
+
+		if (a == "--mirror") {
+			c.mirror = true;
+			continue;
+		}
+
 		if (i + 1 == argc)
 			break;
 
@@ -106,6 +126,11 @@ static hcfg hargs(int argc, char** argv) {
 			ok = n && !*v;
 			if (ok)
 				c.fps = n;
+		} else if (a == "--cam") {
+			const uint32_t n = pnum(v);
+			ok = !*v && (n || *argv[i + 1] == '0');
+			if (ok)
+				c.cam = n;
 		} else if (a == "--size") {
 			const uint32_t w = pnum(v);
 			const uint32_t h = *v == 'x' ? pnum(++v) : 0;
@@ -130,6 +155,11 @@ static SDL_Tray* mtray() {
 	SDL_TrayEntry* quit = menu ? SDL_InsertTrayEntryAt(menu, -1, "Quit", SDL_TRAYENTRY_BUTTON) : nullptr;
 
 	if (quit) {
+		SDL_TrayEntry* center = ghcfg.face ? SDL_InsertTrayEntryAt(menu, 0, "Center", SDL_TRAYENTRY_BUTTON) : nullptr;
+
+		if (center)
+			SDL_SetTrayEntryCallback(center, [](void*, SDL_TrayEntry*) { face::center(); }, nullptr);
+
 		SDL_SetTrayEntryCallback(
 			quit,
 			[](void*, SDL_TrayEntry*) {
@@ -170,6 +200,10 @@ int main(int argc, char** argv) {
 
 	greaper.init();
 	gjobs.init();
+
+	if (ghcfg.face)
+		face::start({.cam = ghcfg.cam});
+
 	gm.mark(mmark::initdone);
 
 	SDL_Tray* tray = mtray();

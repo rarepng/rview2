@@ -47,21 +47,16 @@ namespace face {
 		constexpr uint64_t RETRY = 2'000'000'000;
 		constexpr size_t PREFIX = std::string_view("SDL_PIXELFORMAT_").size();
 
-		constexpr std::array FEED{
-			0, 1, 4, 5, 6, 7, 8, 10, 13, 14, 17, 21, 33, 37, 39, 40, 46, 52, 53, 54,
-			55, 58, 61, 63, 65, 66, 67, 70, 78, 80, 81, 82, 84, 87, 88, 91, 93, 95, 103, 105,
-			107, 109, 127, 132, 133, 136, 144, 145, 146, 148, 149, 150, 152, 153, 154, 155, 157, 158, 159, 160,
-			161, 162, 163, 168, 172, 173, 176, 178, 181, 185, 191, 195, 197, 234, 246, 249, 251, 263, 267, 269,
-			270, 276, 282, 283, 284, 285, 288, 291, 293, 295, 296, 297, 300, 308, 310, 311, 312, 314, 317, 318,
-			321, 323, 324, 332, 334, 336, 338, 356, 361, 362, 365, 373, 374, 375, 377, 378, 379, 380, 381, 382,
-			384, 385, 386, 387, 388, 389, 390, 397, 398, 400, 402, 405, 409, 415, 454, 466, 468, 469, 470, 471,
-			472, 473, 474, 475, 476, 477
-		};
+		constexpr std::array FEED{0,   1,	4,	 5,	  6,   7,	8,	 10,  13,  14,	17,	 21,  33,  37,	39,	 40,  46,  52,	53,	 54,  55,
+								  58,  61,	63,	 65,  66,  67,	70,	 78,  80,  81,	82,	 84,  87,  88,	91,	 93,  95,  103, 105, 107, 109,
+								  127, 132, 133, 136, 144, 145, 146, 148, 149, 150, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163,
+								  168, 172, 173, 176, 178, 181, 185, 191, 195, 197, 234, 246, 249, 251, 263, 267, 269, 270, 276, 282, 283,
+								  284, 285, 288, 291, 293, 295, 296, 297, 300, 308, 310, 311, 312, 314, 317, 318, 321, 323, 324, 332, 334,
+								  336, 338, 356, 361, 362, 365, 373, 374, 375, 377, 378, 379, 380, 381, 382, 384, 385, 386, 387, 388, 389,
+								  390, 397, 398, 400, 402, 405, 409, 415, 454, 466, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477};
 		static_assert(FEED.size() == NFEED);
 
-		constexpr std::array STIFF{
-			4, 5, 6, 10, 21, 33, 54, 67, 109, 127, 133, 162, 168, 195, 197, 234, 251, 263, 284, 297, 338, 356, 362, 389, 454
-		};
+		constexpr std::array STIFF{4, 5, 6, 10, 21, 33, 54, 67, 109, 127, 133, 162, 168, 195, 197, 234, 251, 263, 284, 297, 338, 356, 362, 389, 454};
 		constexpr size_t EARR = std::ranges::find(STIFF, 234) - STIFF.begin();
 		constexpr size_t EARL = std::ranges::find(STIFF, 454) - STIFF.begin();
 		static_assert(EARR < STIFF.size() && EARL < STIFF.size());
@@ -111,8 +106,7 @@ namespace face {
 			size_t rank;
 			std::array<int64_t, 4> dim;
 
-			template <size_t N, std::same_as<int>... D>
-			want(float (&b)[N], D... d) : buf(b), n(N), rank(sizeof...(D)), dim{d...} {}
+			template <size_t N, std::same_as<int>... D> want(float (&b)[N], D... d) : buf(b), n(N), rank(sizeof...(D)), dim{d...} {}
 		};
 
 		struct dims {
@@ -167,10 +161,9 @@ namespace face {
 			dims d;
 			const OrtTensorTypeAndShapeInfo* si = nullptr;
 			ONNXTensorElementDataType ty = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
-			const bool ok = good(api->CastTypeInfoToTensorInfo(ti, &si)) && si
-				&& good(api->GetTensorElementType(si, &ty)) && ty == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
-				&& good(api->GetDimensionsCount(si, &d.rank)) && d.rank <= d.at.size()
-				&& good(api->GetDimensions(si, d.at.data(), d.rank));
+			const bool ok = good(api->CastTypeInfoToTensorInfo(ti, &si)) && si && good(api->GetTensorElementType(si, &ty)) &&
+							ty == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && good(api->GetDimensionsCount(si, &d.rank)) && d.rank <= d.at.size() &&
+							good(api->GetDimensions(si, d.at.data(), d.rank));
 
 			api->ReleaseTypeInfo(ti);
 			if (!ok)
@@ -203,8 +196,9 @@ namespace face {
 			for (const want& w : ws) {
 				if ((left & bit) && fits(w, d)) {
 					left ^= bit;
-					return good(api->CreateTensorWithDataAsOrtValue(mem, w.buf, w.n * sizeof(float), d.at.data(), d.rank,
-						ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &m.val[i]), path);
+					return good(api->CreateTensorWithDataAsOrtValue(
+									mem, w.buf, w.n * sizeof(float), d.at.data(), d.rank, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &m.val[i]),
+								path);
 				}
 				bit <<= 1;
 			}
@@ -264,22 +258,17 @@ namespace face {
 				}
 			}
 
-			return good(api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "face", &env))
-				&& good(api->DisableTelemetryEvents(env))
-				&& good(api->CreateSessionOptions(&opts))
-				&& good(api->SetIntraOpNumThreads(opts, 1))
-				&& good(api->SetInterOpNumThreads(opts, 1))
-				&& good(api->SetSessionExecutionMode(opts, ORT_SEQUENTIAL))
-				&& good(api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL))
-				&& good(api->AddSessionConfigEntry(opts, "session.intra_op.allow_spinning", "0"))
-				&& good(api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &mem))
-				&& good(api->GetAllocatorWithDefaultOptions(&heap))
-				&& oload(finder, "resources/face/face_detector.onnx", want(dpix, 1, DN, DN, 3),
-					{want(dbox, 1, NBOX, 16), want(dsure, 1, NBOX, 1)})
-				&& oload(mesher, "resources/face/face_landmarks_detector.onnx", want(mpix, 1, MN, MN, 3),
-					{want(mpts), want(msure, 1, 1, 1, 1), want(tongue, 1, 1)})
-				&& oload(shaper, "resources/face/face_blendshapes.onnx", want(sxy, 1, NFEED, 2),
-					{want(sout)});
+			return good(api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "face", &env)) && good(api->DisableTelemetryEvents(env)) &&
+				   good(api->CreateSessionOptions(&opts)) && good(api->SetIntraOpNumThreads(opts, 1)) && good(api->SetInterOpNumThreads(opts, 1)) &&
+				   good(api->SetSessionExecutionMode(opts, ORT_SEQUENTIAL)) && good(api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL)) &&
+				   good(api->AddSessionConfigEntry(opts, "session.intra_op.allow_spinning", "0")) &&
+				   good(api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &mem)) && good(api->GetAllocatorWithDefaultOptions(&heap)) &&
+				   oload(finder, "resources/face/face_detector.onnx", want(dpix, 1, DN, DN, 3), {want(dbox, 1, NBOX, 16), want(dsure, 1, NBOX, 1)}) &&
+				   oload(mesher,
+						 "resources/face/face_landmarks_detector.onnx",
+						 want(mpix, 1, MN, MN, 3),
+						 {want(mpts), want(msure, 1, 1, 1, 1), want(tongue, 1, 1)}) &&
+				   oload(shaper, "resources/face/face_blendshapes.onnx", want(sxy, 1, NFEED, 2), {want(sout)});
 		}
 
 		void oquit() {
@@ -307,15 +296,13 @@ namespace face {
 			return !trk.broke;
 		}
 
-		template <typename T>
-		uint32_t peek(const uint8_t* p) {
+		template <typename T> uint32_t peek(const uint8_t* p) {
 			T v;
 			std::memcpy(&v, p, sizeof(v));
 			return v;
 		}
 
-		template <SDL_PixelFormat F, int N, rim R>
-		void crop(const SDL_Surface& p, const quad& q, float* __restrict dst) {
+		template <SDL_PixelFormat F, int N, rim R> void crop(const SDL_Surface& p, const quad& q, float* __restrict dst) {
 			constexpr bool isrgb = F == SDL_PIXELFORMAT_XRGB8888;
 			constexpr bool isyuy = F == SDL_PIXELFORMAT_YUY2;
 			constexpr int STEP = isrgb ? 4 : isyuy ? 2 : 1;
@@ -403,8 +390,8 @@ namespace face {
 					}
 
 					if constexpr (R == rim::black) {
-						const bool in = static_cast<uint32_t>(rx + i * c + HALF) < (static_cast<uint32_t>(p.w) << 16)
-							&& static_cast<uint32_t>(ry + i * s + HALF) < (static_cast<uint32_t>(p.h) << 16);
+						const bool in = static_cast<uint32_t>(rx + i * c + HALF) < (static_cast<uint32_t>(p.w) << 16) &&
+										static_cast<uint32_t>(ry + i * s + HALF) < (static_cast<uint32_t>(p.h) << 16);
 						r = in ? r : LO;
 						g = in ? g : LO;
 						b = in ? b : LO;
@@ -429,8 +416,8 @@ namespace face {
 		glm::quat turn(const glm::mat3& a, glm::quat q) {
 			for (int i = 0; i < NTURN; ++i) {
 				const glm::mat3 r = glm::mat3_cast(q);
-				const glm::vec3 w = (glm::cross(r[0], a[0]) + glm::cross(r[1], a[1]) + glm::cross(r[2], a[2]))
-					/ (std::abs(glm::dot(r[0], a[0]) + glm::dot(r[1], a[1]) + glm::dot(r[2], a[2])) + 1e-9f);
+				const glm::vec3 w = (glm::cross(r[0], a[0]) + glm::cross(r[1], a[1]) + glm::cross(r[2], a[2])) /
+									(std::abs(glm::dot(r[0], a[0]) + glm::dot(r[1], a[1]) + glm::dot(r[2], a[2])) + 1e-9f);
 				const float ang = glm::length(w);
 
 				if (ang < 1e-6f)
@@ -440,8 +427,7 @@ namespace face {
 			return q;
 		}
 
-		template <SDL_PixelFormat F>
-		bool find(const SDL_Surface& p) {
+		template <SDL_PixelFormat F> bool find(const SDL_Surface& p) {
 			ZoneScopedN("face find");
 			constexpr int SPLIT = 16 * 16 * 2;
 			static_assert(SPLIT + 8 * 8 * 6 == NBOX);
@@ -460,9 +446,8 @@ namespace face {
 			const int tile = fine ? best / 2 : (best - SPLIT) / 6;
 			const float* const b = dbox + best * 16;
 			const auto at = [&](int i) {
-				return glm::vec2(
-					all.x + ((tile % n + 0.5f) / n + b[i] / DN - 0.5f) * all.side,
-					all.y + ((tile / n + 0.5f) / n + b[i + 1] / DN - 0.5f) * all.side);
+				return glm::vec2(all.x + ((tile % n + 0.5f) / n + b[i] / DN - 0.5f) * all.side,
+								 all.y + ((tile / n + 0.5f) / n + b[i + 1] / DN - 0.5f) * all.side);
 			};
 			const glm::vec2 mid = at(0);
 			const glm::vec2 line = at(6) - at(4);
@@ -471,8 +456,7 @@ namespace face {
 			return sane(trk.spot);
 		}
 
-		template <SDL_PixelFormat F>
-		bool take(const SDL_Surface& p) {
+		template <SDL_PixelFormat F> bool take(const SDL_Surface& p) {
 			ZoneScopedN("face crop");
 			crop<F, MN, rim::edge>(p, trk.spot, mpix);
 			return true;
@@ -615,8 +599,7 @@ namespace face {
 			send();
 		}
 
-		template <SDL_PixelFormat F>
-		void step(const SDL_Surface& p, uint64_t t) {
+		template <SDL_PixelFormat F> void step(const SDL_Surface& p, uint64_t t) {
 			std::array<float, 5> ms{};
 			const auto timed = [&ms](size_t i, auto&& fn) {
 				const uint64_t t0 = SDL_GetTicksNS();
@@ -625,9 +608,7 @@ namespace face {
 				return ok;
 			};
 
-			trk.on = (trk.on || timed(0, [&] { return find<F>(p); }))
-				&& timed(1, [&] { return take<F>(p); })
-				&& timed(2, mesh);
+			trk.on = (trk.on || timed(0, [&] { return find<F>(p); })) && timed(1, [&] { return take<F>(p); }) && timed(2, mesh);
 
 			if (!trk.on) {
 				lose(t, ms);
@@ -714,15 +695,19 @@ namespace face {
 			}
 
 			const char* const name = SDL_GetCameraName(id);
-			std::printf("face: %s, %s %dx%d, %.2f pictures/s\n", name ? name : "camera",
-				SDL_GetPixelFormatName(got.format) + PREFIX, got.width, got.height, rate(got));
+			std::printf("face: %s, %s %dx%d, %.2f pictures/s\n",
+						name ? name : "camera",
+						SDL_GetPixelFormatName(got.format) + PREFIX,
+						got.width,
+						got.height,
+						rate(got));
 			return cam;
 		}
 
 		void cloop(const std::stop_token& st, SDL_Camera* cam, const SDL_CameraSpec& spec) {
-			const auto go = spec.format == SDL_PIXELFORMAT_YUY2 ? &step<SDL_PIXELFORMAT_YUY2>
-				: spec.format == SDL_PIXELFORMAT_NV12 ? &step<SDL_PIXELFORMAT_NV12>
-				: &step<SDL_PIXELFORMAT_XRGB8888>;
+			const auto go = spec.format == SDL_PIXELFORMAT_YUY2	  ? &step<SDL_PIXELFORMAT_YUY2>
+							: spec.format == SDL_PIXELFORMAT_NV12 ? &step<SDL_PIXELFORMAT_NV12>
+																  : &step<SDL_PIXELFORMAT_XRGB8888>;
 			const uint64_t gap = static_cast<uint64_t>(1e9 / std::max(rate(spec), 1.0));
 			uint64_t came = 0;
 			uint64_t last = 0;
