@@ -135,6 +135,9 @@ const spawn = pick('spawnpoint').at(0) ?? die('no spawnpoint in the map')
 const goals = pick('racepickup')
 	.filter(t => t.get('type') === 'vehiclechange' && t.get('vehicle') === '425')
 	.map(t => gvec(xyz(t, 'pos')))
+const cans = pick('racepickup')
+	.filter(t => t.get('type') === 'nitro')
+	.map(t => gvec(xyz(t, 'pos')))
 
 const uses = Map.groupBy(objs, o => o.model)
 const good = new Set(uses.keys().filter(stays))
@@ -149,6 +152,7 @@ const boxes = raw.map(move)
 const pos = sub(gvec(xyz(spawn, 'pos')), mid)
 const rot = gquat(qorder(xyz(spawn, 'rot'), 2, 1, 0))
 const ends = goals.map(g => sub(g, mid))
+const nitro = cans.map(c => sub(c, mid))
 
 const f4 = (v: number): string => v.toFixed(4)
 const f7 = (v: number): string => v.toFixed(7)
@@ -160,6 +164,7 @@ const text = [
 	`"spawn":${list(...pos.map(f4), ...rot.map(f7))},`,
 	`"kill":${f4(low[1] - mid[1] - 100)},`,
 	`"finish":${list(...ends.map(e => list(...e.map(f4))))},`,
+	`"nitro":${list(...nitro.map(e => list(...e.map(f4))))},`,
 	'"boxes":[',
 	boxes.map(b => list(b.model, ...b.c.map(f4), ...b.q.map(f7), ...b.h.map(f4))).join(',\n'),
 	']}\n',
@@ -179,6 +184,7 @@ for (const [m, os] of [...uses].toSorted(([, a], [, b]) => b.length - a.length).
 console.log(`objects with collisions: ${objs.length}`)
 console.log(`boxes kept: ${boxes.length}`)
 console.log(`finish points: ${ends.length}`)
+console.log(`nitro points: ${nitro.length}`)
 console.log(`middle: ${mid.map(f4).join(' ')}`)
 
 const near = (bs: obb[], what: string): string | undefined => bs

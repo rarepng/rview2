@@ -42,12 +42,15 @@ namespace race {
 
 	inline constexpr uint8_t HHAND = 1;
 	inline constexpr uint8_t HREWIND = 2;
-	inline constexpr uint8_t HALL = 3;
+	inline constexpr uint8_t HNITRO = 4;
+	inline constexpr uint8_t HALL = 7;
 
 	inline constexpr uint8_t GREADY = 0;
 	inline constexpr uint8_t GRUN = 1;
 	inline constexpr uint8_t GDONE = 2;
 	inline constexpr float FRAD = 6.0f;
+	inline constexpr float NFULL = 2400.0f;
+	inline constexpr float NFILL = 240.0f;
 
 	struct cmd {
 		uint8_t kind = 0;
@@ -85,6 +88,8 @@ namespace race {
 		float apitch = 6.0f;
 		float ayaw = 6.0f;
 		float aroll = 6.0f;
+		float nacc = 2.0f;
+		float ntop = 1.2f;
 	};
 
 	struct tfield {
@@ -93,7 +98,7 @@ namespace race {
 		float lo, hi;
 	};
 
-	inline constexpr std::array<tfield, 24> TF{{
+	inline constexpr std::array<tfield, 26> TF{{
 		{"grav", &tuning::grav, 5.0f, 40.0f},
 		{"vtop", &tuning::vtop, 30.0f, 120.0f},
 		{"vfall", &tuning::vfall, 50.0f, 200.0f},
@@ -118,6 +123,8 @@ namespace race {
 		{"apitch", &tuning::apitch, 0.0f, 20.0f},
 		{"ayaw", &tuning::ayaw, 0.0f, 20.0f},
 		{"aroll", &tuning::aroll, 0.0f, 20.0f},
+		{"nacc", &tuning::nacc, 1.0f, 4.0f},
+		{"ntop", &tuning::ntop, 1.0f, 2.0f},
 	}};
 
 	struct trec {
@@ -129,6 +136,7 @@ namespace race {
 		uint32_t air;
 		uint32_t ground;
 		float theight;
+		float nos;
 	};
 
 	struct ledger {
@@ -155,6 +163,7 @@ namespace race {
 		uint32_t under, ahead;
 		uint32_t ssteps;
 		uint8_t nolerp;
+		uint8_t boost;
 	};
 
 	struct snap {
@@ -164,16 +173,18 @@ namespace race {
 		std::array<float, 4> comp, spin;
 		uint32_t under, ahead, ttick, rtick, air, ground, runs;
 		uint32_t ssteps, pen, rewinds, count, ftick;
+		float nos;
 		uint8_t scrub;
 		uint8_t state;
 		uint8_t nolerp;
+		uint8_t boost;
 		tuning tun;
 	};
 
 	static_assert(sizeof(cmd) == 16);
-	static_assert(sizeof(tuning) == 96);
-	static_assert(sizeof(trec) == 104);
-	static_assert(sizeof(ledger) == 152);
+	static_assert(sizeof(tuning) == 104);
+	static_assert(sizeof(trec) == 108);
+	static_assert(sizeof(ledger) == 160);
 
 }
 
@@ -201,6 +212,7 @@ struct racesim {
 	race::tpose spawn{};
 	float fall = 0.0f;
 	std::inplace_vector<race::tpoint, 64> finish{};
+	std::inplace_vector<race::tpoint, 64> nitro{};
 	uint64_t boot = 0;
 	race::trec live{};
 	race::ledger led{};

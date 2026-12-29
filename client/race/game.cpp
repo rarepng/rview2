@@ -47,6 +47,7 @@ namespace {
 		krewind = 1u << 9,
 		kyleft = 1u << 10,
 		kyright = 1u << 11,
+		knitro = 1u << 12,
 	};
 
 	enum struct phase : uint8_t { none, ready, run, done };
@@ -118,6 +119,8 @@ namespace {
 				return kyright;
 			case SDLK_LSHIFT:
 				return krewind;
+			case SDLK_LCTRL:
+				return knitro;
 			default:
 				return 0;
 		}
@@ -500,7 +503,8 @@ void client::frame(rvkbucket& mvkobjs) {
 	};
 
 	const lastin in{
-		.held = static_cast<uint8_t>(((gkeys & khand) != 0 ? race::HHAND : 0) | ((gkeys & krewind) != 0 ? race::HREWIND : 0)),
+		.held = static_cast<uint8_t>(((gkeys & khand) != 0 ? race::HHAND : 0) | ((gkeys & krewind) != 0 ? race::HREWIND : 0) |
+									 ((gkeys & knitro) != 0 ? race::HNITRO : 0)),
 		.steer = axis(kleft, kright),
 		.gas = axis(kgas, kbrake),
 		.pitch = axis(kdive, kclimb),
@@ -547,6 +551,9 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 	if (ImGui::Begin("race", nullptr, flags)) {
 		ImGui::Text("%.0f km/h", static_cast<double>(3.6f * std::sqrt(vx * vx + vy * vy + vz * vz)));
 		tline("", ms);
+
+		if (s.nos >= 1.0f)
+			ImGui::ProgressBar(s.nos - 1.0f, ImVec2(0.0f, 0.0f), "nitro");
 
 		if (gtbest != 0)
 			tline("best ", tmillis(gtbest));

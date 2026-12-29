@@ -68,7 +68,8 @@ void race::trhash(track& t) noexcept {
 	uint64_t h = hwords(HBASIS, t.box.data(), t.box.size() * sizeof(tbox));
 	h = hwords(h, &t.spawn, sizeof t.spawn);
 	h = hwords(h, &t.fall, sizeof t.fall);
-	t.hash = hwords(h, t.finish.data(), t.finish.size() * sizeof(tpoint));
+	h = hwords(h, t.finish.data(), t.finish.size() * sizeof(tpoint));
+	t.hash = hwords(h, t.nitro.data(), t.nitro.size() * sizeof(tpoint));
 }
 
 void race::trdrop(track& t, std::span<const uint32_t> models, std::span<const rpiece> pieces) noexcept {
@@ -146,6 +147,17 @@ bool race::trload(const char* path, track& t) noexcept {
 			return bad("bad finish point");
 	}
 
+	simdjson::ondemand::array nitro;
+
+	if (const auto e = doc["nitro"].get_array().get(nitro); !e) {
+		for (auto r : nitro) {
+			if (!row(r, n.nitro.emplace_back()))
+				return bad("bad nitro point");
+		}
+	} else if (e != simdjson::NO_SUCH_FIELD) {
+		return bad("nitro is not a list");
+	}
+
 	simdjson::ondemand::array boxes;
 
 	if (doc["boxes"].get_array().get(boxes))
@@ -173,6 +185,7 @@ void race::trflat(track& t) noexcept {
 		tbox{2, 0.0f, 2.87f, 600.0f, -0.10452846f, 0.0f, 0.0f, 0.9945219f, 6.0f, 0.25f, 15.0f},
 	};
 	t.finish = {tpoint{0.0f, 1.0f, 1500.0f}};
+	t.nitro = {tpoint{0.0f, 1.0f, 300.0f}};
 	t.spawn = tpose{0.0f, 0.6f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 	t.fall = 50.0f;
 	trhash(t);
@@ -182,6 +195,7 @@ void race::trwall(track& t) noexcept {
 	trflat(t);
 	t.name = "wall";
 	t.finish.clear();
+	t.nitro.clear();
 	t.box.resize(1);
 	t.box.append_range(std::views::iota(1u, 88u) | std::views::transform([](uint32_t i) static noexcept {
 		return tbox{2, 6.25f - 0.03f * static_cast<float>(i & 1), 2.0f, 50.0f + 20.0f * static_cast<float>(i), 0.0f, 0.0f, 0.0f, 1.0f, 0.25f, 2.0f, 10.0f};

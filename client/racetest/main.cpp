@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
 	bool gas = false;
 	bool rew = false;
 	bool wall = false;
+	bool nitro = false;
 
 	for (int i = 1; i < argc; ++i) {
 		if (!argv[i])
@@ -53,6 +54,8 @@ int main(int argc, char** argv) {
 			gas = true;
 		else if (std::strcmp(argv[i], "--wall") == 0)
 			gas = wall = true;
+		else if (std::strcmp(argv[i], "--nitro") == 0)
+			nitro = true;
 		else if (std::strcmp(argv[i], "--plain") == 0)
 			gsim.plain = true;
 		else if (std::strcmp(argv[i], "--rewind") == 0)
@@ -64,6 +67,7 @@ int main(int argc, char** argv) {
 	}
 
 	const int8_t steer = wall ? int8_t{3} : int8_t{0};
+	const uint8_t nkey = gas && nitro ? race::HNITRO : uint8_t{0};
 	race::track t;
 	bool ok = true;
 
@@ -86,7 +90,7 @@ int main(int argc, char** argv) {
 		(void)gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::boot), .ref = gsim.boot});
 
 		if (gas)
-			(void)gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::input), .steer = steer, .gas = 127});
+			(void)gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::input), .arg = nkey, .steer = steer, .gas = 127});
 	}
 
 	int code = 0;
@@ -103,7 +107,10 @@ int main(int argc, char** argv) {
 				const uint64_t tick = gsimrt.acquire().tick;
 
 				if (tick != UINT64_MAX && tick >= at &&
-					gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::input), .arg = held, .steer = steer, .gas = gas ? int8_t{127} : int8_t{0}})) {
+					gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::input),
+										  .arg = static_cast<uint8_t>(held | nkey),
+										  .steer = steer,
+										  .gas = gas ? int8_t{127} : int8_t{0}})) {
 					at = held != 0 ? tick + 60 : UINT64_MAX;
 					held = 0;
 				}
@@ -133,7 +140,7 @@ int main(int argc, char** argv) {
 			std::snprintf(rest, sizeof rest, "%u", gsim.badrest);
 
 		std::printf("racetest: track %s %016llx boxes %u ticks %llu hash %016llx%s pos %.3f %.3f %.3f speed %.2f height %.3f ground %x up %.3f air %u runs %u "
-					"ttick %u rewinds %u pen %u count %u restore %s state %u result %u\n",
+					"ttick %u rewinds %u pen %u count %u restore %s state %u result %u nos %.2f\n",
 					t.name.c_str(),
 					static_cast<unsigned long long>(t.hash),
 					static_cast<unsigned>(t.box.size()),
@@ -155,7 +162,8 @@ int main(int argc, char** argv) {
 					gsim.led.count,
 					rest,
 					unsigned{gsim.led.state},
-					gsim.led.ftick);
+					gsim.led.ftick,
+					r.nos);
 	}
 
 	gsim.quit();

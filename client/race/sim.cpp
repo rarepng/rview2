@@ -38,13 +38,17 @@ namespace {
 		s.place();
 	}
 
-	bool afinish(const racesim& s) noexcept {
-		return std::ranges::any_of(s.finish, [&r = s.live](const race::tpoint& f) noexcept {
+	bool apoint(const race::trec& r, std::span<const race::tpoint> pts) noexcept {
+		return std::ranges::any_of(pts, [&r](const race::tpoint& f) noexcept {
 			const float x = r.px - f.x;
 			const float y = r.py - f.y;
 			const float z = r.pz - f.z;
 			return x * x + y * y + z * z < race::FRAD * race::FRAD;
 		});
+	}
+
+	bool afinish(const racesim& s) noexcept {
+		return apoint(s.live, s.finish);
 	}
 
 	bool presolve(b3ShapeId a, b3ShapeId b, b3Pos point, b3Vec3 normal, void* ctx) noexcept {
@@ -225,12 +229,18 @@ bool racesim::init(const race::track& t, const race::tuning& tun) noexcept {
 	spawn = t.spawn;
 	fall = t.fall;
 
-	if (t.finish.size() > finish.max_size())
-		SDL_Log("race: the track has %u finish points, taking the first %u",
-				static_cast<unsigned>(t.finish.size()),
-				static_cast<unsigned>(finish.max_size()));
+	const auto points = [](const char* what, const std::vector<race::tpoint>& from, auto& to) static noexcept {
+		if (from.size() > to.max_size())
+			SDL_Log("race: the track has %u %s points, taking the first %u",
+					static_cast<unsigned>(from.size()),
+					what,
+					static_cast<unsigned>(to.max_size()));
 
-	finish.assign_range(t.finish | std::views::take(finish.max_size()));
+		to.assign_range(from | std::views::take(to.max_size()));
+	};
+
+	points("finish", t.finish, finish);
+	points("nitro", t.nitro, nitro);
 	boot = race::hwords(race::hwords(race::HBASIS, &t.hash, 8), &tun, sizeof tun);
 	place();
 	return true;
@@ -249,6 +259,7 @@ void racesim::tick(const cmd* c, uint32_t n, uint64_t) noexcept {
 	_mm_setcsr(0x1F80u);
 	vw.p0 = pose(live);
 	vw.nolerp = 0;
+	vw.boost = 0;
 	vw.ssteps = 0;
 
 	for (uint32_t i = 0; i < n; ++i)
@@ -293,6 +304,9 @@ void racesim::tick(const cmd* c, uint32_t n, uint64_t) noexcept {
 		if (led.state == race::GRUN) {
 			++led.rtick;
 
+			if (!back && apoint(live, nitro))
+				live.nos = 2.0f;
+
 			if (!back && afinish(*this)) {
 				led.state = race::GDONE;
 				led.ftick = led.rtick + led.pen;
@@ -330,6 +344,8 @@ void racesim::publish(snap& out) const noexcept {
 	out.scrub = led.scrub;
 	out.state = led.state;
 	out.nolerp = vw.nolerp;
+	out.boost = vw.boost;
+	out.nos = live.nos;
 	out.tun = led.tun;
 }
 
@@ -403,6 +419,7 @@ void racesim::place() noexcept {
 	live.theight = live.py;
 	write();
 	vw.nolerp = 1;
+	vw.boost = 0;
 }
 
 void racesim::read() noexcept {

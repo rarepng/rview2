@@ -34,6 +34,14 @@ void racesim::car() noexcept {
 	const float roll = static_cast<float>(led.roll) / 127.0f;
 	const float yaw = static_cast<float>(led.yaw) / 127.0f;
 	const bool hand = (led.held & HHAND) != 0;
+	const bool nheld = (led.held & HNITRO) != 0;
+	const bool boost = nheld && gas > 0.0f && live.nos > 1.0f;
+	vw.boost = boost;
+
+	if (boost)
+		live.nos = std::max(1.0f, live.nos - 1.0f / NFULL);
+	else if (live.nos >= 1.0f && !nheld)
+		live.nos = std::min(2.0f, live.nos + std::max(0.25f, 1.0f - std::max(gas, 0.0f)) / NFILL);
 
 	const float rate = in * live.steer < 0.0f || std::abs(in) < std::abs(live.steer) ? t.sback : t.srate;
 	live.steer += std::clamp(in - live.steer, -rate * DT, rate * DT);
@@ -46,11 +54,13 @@ void racesim::car() noexcept {
 	const float k = QM * om * om;
 	const float d = 2.0f * t.sdamp * QM * om;
 
-	const float pw = CDRAG * t.vtop * t.vtop * t.vtop;
+	const float acc = boost ? t.accel * t.nacc : t.accel;
+	const float top = boost ? t.vtop * t.ntop : t.vtop;
+	const float pw = CDRAG * top * top * top;
 	float a = -std::clamp(vf * 4.0f, -t.coast, t.coast);
 
 	if (gas > 0.0f)
-		a = gas * (vf > -0.5f ? std::min(t.accel, pw / std::max(vf, 1.0f)) : t.brake);
+		a = gas * (vf > -0.5f ? std::min(acc, pw / std::max(vf, 1.0f)) : t.brake);
 	else if (gas < 0.0f)
 		a = vf > 0.5f ? gas * t.brake : (vf > -t.vrev ? gas * t.accel * 0.6f : 0.0f);
 

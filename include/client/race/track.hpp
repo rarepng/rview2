@@ -55,6 +55,7 @@ namespace race {
 		std::string name;
 		std::vector<tbox> box;
 		std::vector<tpoint> finish;
+		std::vector<tpoint> nitro;
 		tpose spawn{};
 		float fall = 0.0f;
 		uint64_t hash = 0;

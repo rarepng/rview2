@@ -40,6 +40,7 @@ namespace race {
 		constexpr uint32_t NONE = 0xFFFFFFFF;
 		constexpr size_t MAXQ = 16384;
 		constexpr size_t MAXF = decltype(racesim::finish)::max_size();
+		constexpr size_t MAXN = decltype(racesim::nitro)::max_size();
 		constexpr float TILE = 10.0f;
 		constexpr float PX = 1.0f / 64.0f;
 		constexpr std::array<const char*, SCOUNT> NAMES{"race track", "race box", "race wheel", "race disc"};
@@ -68,7 +69,7 @@ namespace race {
 		std::vector<tbox> gbox;
 		std::array<uint32_t, SCOUNT> gload{};
 		std::array<uint32_t, SCOUNT> gmodel{};
-		std::array<mm::Entity, 7> gent{};
+		std::array<mm::Entity, 9> gent{};
 		std::array<mm::Entity, MARKS> gmark{};
 		size_t gshown = 0;
 		mm::Entity gtrack{};
@@ -90,11 +91,12 @@ namespace race {
 
 		struct prop {
 			mm::Entity e;
-			uint32_t slot;
+			uint32_t slot, tint;
 			glm::vec3 pos, scale;
+			glm::quat q;
 		};
 
-		std::inplace_vector<prop, 2 * MAXF> gprop{};
+		std::inplace_vector<prop, 2 * MAXF + MAXN> gprop{};
 
 		glm::vec3 xyz(const auto& v) noexcept {
 			return glm::vec3(v.x, v.y, v.z);
@@ -391,7 +393,7 @@ namespace race {
 
 			for (const prop& p : gprop) {
 				if (p.slot == slot)
-					place(p.e, slot, p.pos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), p.scale, rgb(255, 70, 200));
+					place(p.e, slot, p.pos, p.q, p.scale, p.tint);
 			}
 
 			mm::g_registry.destroy_entity(e);
@@ -440,10 +442,18 @@ namespace race {
 		gmodel.fill(NONE);
 		camp = glm::vec3(1e9f);
 
+		constexpr uint32_t pink = rgb(255, 70, 200);
+		constexpr float half = std::numbers::sqrt2_v<float> / 2.0f;
+		const glm::quat qid(1.0f, 0.0f, 0.0f, 0.0f);
+		const glm::quat qup(half, 0.0f, 0.0f, half);
+
 		for (const tpoint& f : t.finish | std::views::take(MAXF)) {
-			gprop.push_back({{}, SBOX, xyz(f) + glm::vec3(0.0f, 7.0f, 0.0f), glm::vec3(0.8f, 14.0f, 0.8f)});
-			gprop.push_back({{}, SDISC, xyz(f), glm::vec3(2.0f * FRAD, 1.0f, 2.0f * FRAD)});
+			gprop.push_back({{}, SBOX, pink, xyz(f) + glm::vec3(0.0f, 7.0f, 0.0f), glm::vec3(0.8f, 14.0f, 0.8f), qid});
+			gprop.push_back({{}, SDISC, pink, xyz(f), glm::vec3(2.0f * FRAD, 1.0f, 2.0f * FRAD), qid});
 		}
+
+		for (const tpoint& f : t.nitro | std::views::take(MAXN))
+			gprop.push_back({{}, SWHEEL, rgb(40, 120, 255), xyz(f) + glm::vec3(0.0f, 0.6f, 0.0f), glm::vec3(2.0f, 0.9f, 0.9f), qup});
 
 		for (mm::Entity& e : std::views::concat(gent, gmark, gprop | std::views::transform(&prop::e))) {
 			e = mm::g_registry.create_entity(NONE);
@@ -484,6 +494,18 @@ namespace race {
 			const glm::vec3 o(i % 2 == 0 ? 0.86f : -0.86f, AY - REST + s.comp[i], i < 2 ? AZF : AZR);
 			const glm::quat w = (i < 2 ? qf : q) * glm::angleAxis(s.spin[i], glm::vec3(1.0f, 0.0f, 0.0f));
 			place(gent[2 + i], SWHEEL, p + q * o, w, glm::vec3(0.26f, 0.68f, 0.68f), rgb(70, 70, 74));
+		}
+
+		if (s.boost == 0) {
+			hide(gent[7]);
+			hide(gent[8]);
+		} else {
+			const float len = 1.1f + 0.4f * std::sin(0.9f * static_cast<float>(s.ttick));
+
+			template for (constexpr uint32_t i : {7u, 8u}) {
+				const glm::vec3 o(i == 7 ? 0.45f : -0.45f, 0.05f, -2.15f - len / 2.0f);
+				place(gent[i], SBOX, p + q * o, q, glm::vec3(0.22f, 0.22f, len), rgb(120, 190, 255));
+			}
 		}
 
 		if (s.gdist < 0.0f) {
