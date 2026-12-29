@@ -8,6 +8,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <cstring>
 
 namespace {
 
@@ -15,9 +16,18 @@ namespace {
 		return {r.px, r.py, r.pz, r.qx, r.qy, r.qz, r.qw};
 	}
 
+	constexpr rwref lref(race::ledger& l) noexcept {
+		return {l.head, l.count, l.hold, l.frac, l.scrub};
+	}
+
 	void rerun(racesim& s) noexcept {
 		s.led.rtick = 0;
 		++s.led.runs;
+		s.led.head = 0;
+		s.led.count = 0;
+		s.led.rewinds = 0;
+		s.led.pen = 0;
+		rwoff(lref(s.led));
 		s.place();
 	}
 
@@ -125,25 +135,41 @@ void racesim::tick(const cmd* c, uint32_t n, uint64_t) noexcept {
 	_mm_setcsr(0x1F80u);
 	vw.p0 = pose(live);
 	vw.nolerp = 0;
+	vw.ssteps = 0;
 
 	for (uint32_t i = 0; i < n; ++i)
 		apply(c[i]);
 
 	if (led.booted) {
-		car();
+		if ((led.held & race::HREWIND) != 0) {
+			scrub();
+		} else {
+			if (led.scrub != RWOFF) {
+				rwoff(lref(led));
+				write();
 
-		{
-			ZoneScopedN("racestep");
-			b3World_Step(world, race::DT, race::SUBSTEPS);
+				const race::trec was = live;
+				read();
+				badrest += std::memcmp(&live, &was, 52) != 0;
+				live = was;
+			}
+
+			rwpush(hist, lref(led), live);
+			car();
+
+			{
+				ZoneScopedN("racestep");
+				b3World_Step(world, race::DT, race::SUBSTEPS);
+			}
+
+			read();
+			++live.ttick;
+
+			if (live.py < live.theight - fall)
+				rerun(*this);
 		}
 
-		read();
-		++live.ttick;
 		++led.rtick;
-
-		if (live.py < live.theight - fall)
-			rerun(*this);
-
 		look();
 	}
 
@@ -167,6 +193,11 @@ void racesim::publish(snap& out) const noexcept {
 	out.air = live.air;
 	out.ground = live.ground;
 	out.runs = led.runs;
+	out.ssteps = vw.ssteps;
+	out.pen = led.pen;
+	out.rewinds = led.rewinds;
+	out.count = led.count;
+	out.scrub = led.scrub;
 	out.nolerp = vw.nolerp;
 	out.tun = led.tun;
 }
@@ -267,6 +298,28 @@ void racesim::write() noexcept {
 	b3Body_SetTransform(body, b3Pos{live.px, live.py, live.pz}, b3Quat{{live.qx, live.qy, live.qz}, live.qw});
 	b3Body_SetLinearVelocity(body, b3Vec3{live.vx, live.vy, live.vz});
 	b3Body_SetAngularVelocity(body, b3Vec3{live.wx, live.wy, live.wz});
+}
+
+void racesim::scrub() noexcept {
+	const auto [steps, _, _] = rwback(
+		hist,
+		lref(led),
+		race::RAMP,
+		[this]() noexcept {
+			if (led.count == 0)
+				return false;
+
+			++led.rewinds;
+			led.pen += race::RPEN;
+			return true;
+		},
+		[](const race::trec&, uint32_t) static noexcept { return true; });
+
+	if (steps > 0)
+		live = hist[led.head];
+
+	vw.ssteps = steps;
+	vw.nolerp = steps == 0;
 }
 
 void racesim::look() noexcept {

@@ -42,6 +42,7 @@ int main(int argc, char** argv) {
 	const char* path = nullptr;
 	const char* tune = nullptr;
 	bool gas = false;
+	bool rew = false;
 
 	for (int i = 1; i < argc; ++i) {
 		if (!argv[i])
@@ -49,6 +50,8 @@ int main(int argc, char** argv) {
 
 		if (std::strcmp(argv[i], "--gas") == 0)
 			gas = true;
+		else if (std::strcmp(argv[i], "--rewind") == 0)
+			rew = true;
 		else if (std::strcmp(argv[i], "--track") == 0 && i + 1 < argc)
 			path = argv[++i];
 		else if (std::strcmp(argv[i], "--tune") == 0 && i + 1 < argc)
@@ -84,8 +87,22 @@ int main(int argc, char** argv) {
 		std::printf("racetest: start failed\n");
 		code = 2;
 	} else {
-		while (!gsimrt.done())
+		uint64_t at = rew && !cfg.replay ? 600u : UINT64_MAX;
+		uint8_t held = race::HREWIND;
+
+		while (!gsimrt.done()) {
+			if (at != UINT64_MAX) {
+				const uint64_t tick = gsimrt.acquire().tick;
+
+				if (tick != UINT64_MAX && tick >= at &&
+					gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::input), .arg = held, .gas = gas ? int8_t{127} : int8_t{0}})) {
+					at = held != 0 ? tick + 60 : UINT64_MAX;
+					held = 0;
+				}
+			}
+
 			SDL_Delay(1);
+		}
 
 		gsimrt.stop();
 
@@ -102,7 +119,13 @@ int main(int argc, char** argv) {
 			code = 1;
 		}
 
-		std::printf("racetest: track %s %016llx boxes %u ticks %llu hash %016llx%s pos %.3f %.3f %.3f speed %.2f height %.3f ground %x up %.3f air %u runs %u\n",
+		char rest[12] = "ok";
+
+		if (gsim.badrest != 0)
+			std::snprintf(rest, sizeof rest, "%u", gsim.badrest);
+
+		std::printf("racetest: track %s %016llx boxes %u ticks %llu hash %016llx%s pos %.3f %.3f %.3f speed %.2f height %.3f ground %x up %.3f air %u runs %u "
+					"ttick %u rewinds %u pen %u count %u restore %s\n",
 					t.name.c_str(),
 					static_cast<unsigned long long>(t.hash),
 					static_cast<unsigned>(t.box.size()),
@@ -117,7 +140,12 @@ int main(int argc, char** argv) {
 					r.ground,
 					1.0f - 2.0f * (r.qx * r.qx + r.qz * r.qz),
 					r.air,
-					gsim.led.runs);
+					gsim.led.runs,
+					r.ttick,
+					gsim.led.rewinds,
+					gsim.led.pen,
+					gsim.led.count,
+					rest);
 	}
 
 	gsim.quit();

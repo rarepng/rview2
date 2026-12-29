@@ -1,5 +1,6 @@
 #pragma once
 #include <client/race/track.hpp>
+#include <sim/rewind.hpp>
 #include <box3d/box3d.h>
 #include <array>
 #include <cstdint>
@@ -23,6 +24,10 @@ namespace race {
 	inline constexpr float WB = AZF - AZR;
 	inline constexpr float RGRIP = 1.1f;
 	inline constexpr float CDRAG = 0.002f;
+
+	inline constexpr uint32_t NHIST = 1u << 17;
+	inline constexpr uint32_t RPEN = 240u;
+	inline constexpr rwramp RAMP{4, 256, 40, 8};
 
 	enum struct ckind : uint8_t { none = 0, boot, input, restart, tune, count };
 
@@ -121,6 +126,9 @@ namespace race {
 		uint8_t held;
 		uint8_t booted;
 		int8_t steer, gas, pitch, roll;
+		uint32_t head, count, hold, frac, rewinds, pen;
+		uint8_t scrub;
+		uint8_t pad[7];
 	};
 
 	struct view {
@@ -129,6 +137,7 @@ namespace race {
 		float gdist;
 		float delta;
 		uint32_t under, ahead;
+		uint32_t ssteps;
 		uint8_t nolerp;
 	};
 
@@ -138,6 +147,8 @@ namespace race {
 		float gdist, delta;
 		std::array<float, 4> comp, spin;
 		uint32_t under, ahead, ttick, rtick, air, ground, runs;
+		uint32_t ssteps, pen, rewinds, count;
+		uint8_t scrub;
 		uint8_t nolerp;
 		tuning tun;
 	};
@@ -145,7 +156,7 @@ namespace race {
 	static_assert(sizeof(cmd) == 16);
 	static_assert(sizeof(tuning) == 96);
 	static_assert(sizeof(trec) == 104);
-	static_assert(sizeof(ledger) == 120);
+	static_assert(sizeof(ledger) == 152);
 
 }
 
@@ -165,6 +176,7 @@ struct racesim {
 	void write() noexcept;
 	void car() noexcept;
 	void look() noexcept;
+	void scrub() noexcept;
 
 	b3WorldId world{};
 	b3BodyId body{};
@@ -174,4 +186,6 @@ struct racesim {
 	race::trec live{};
 	race::ledger led{};
 	race::view vw{};
+	std::array<race::trec, race::NHIST> hist{};
+	uint32_t badrest = 0;
 };

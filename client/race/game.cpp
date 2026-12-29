@@ -35,6 +35,7 @@ namespace {
 		kclimb = 1u << 6,
 		krleft = 1u << 7,
 		krright = 1u << 8,
+		krewind = 1u << 9,
 	};
 
 	enum struct phase : uint8_t { none, ready, run, done };
@@ -94,6 +95,8 @@ namespace {
 				return krleft;
 			case SDLK_RIGHT:
 				return krright;
+			case SDLK_LSHIFT:
+				return krewind;
 			default:
 				return 0;
 		}
@@ -390,7 +393,7 @@ void client::frame(rvkbucket& mvkobjs) {
 	};
 
 	const lastin in{
-		.held = (gkeys & khand) != 0 ? race::HHAND : uint8_t{0},
+		.held = static_cast<uint8_t>(((gkeys & khand) != 0 ? race::HHAND : 0) | ((gkeys & krewind) != 0 ? race::HREWIND : 0)),
 		.steer = axis(kleft, kright),
 		.gas = axis(kgas, kbrake),
 		.pitch = axis(kdive, kclimb),
@@ -423,7 +426,7 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 
 	const race::snap& s = gsnap->s;
 	const auto [vx, vy, vz] = s.vel;
-	const uint64_t ms = uint64_t{s.rtick} * 1000u / race::HZ;
+	const uint64_t ms = (uint64_t{s.rtick} + s.pen) * 1000u / race::HZ;
 
 	ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
 
@@ -433,6 +436,15 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 					static_cast<unsigned>(ms / 60000u),
 					static_cast<unsigned>(ms / 1000u % 60u),
 					static_cast<unsigned>(ms % 1000u));
+
+		if (s.rewinds > 0)
+			ImGui::Text("rewinds %u  +%u s", s.rewinds, s.pen / race::HZ);
+
+		if (s.scrub == RWHELD)
+			ImGui::TextUnformatted("<< end");
+		else if (s.scrub != RWOFF)
+			ImGui::Text("<< %u", s.ssteps);
+
 		ImGui::Text("under %u  ahead %u", s.under, s.ahead);
 		ImGui::Text("air %.2f s", static_cast<double>(s.air) / race::HZ);
 	}
