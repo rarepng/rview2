@@ -396,6 +396,7 @@ set(CMAKE_SKIP_INSTALL_RULES ON)
 add_subdirectory(${submodules_path}/fastgltf EXCLUDE_FROM_ALL)
 add_subdirectory(${submodules_path}/vk_boot EXCLUDE_FROM_ALL)
 add_subdirectory(${submodules_path}/vma EXCLUDE_FROM_ALL)
+add_subdirectory(${submodules_path}/box3d EXCLUDE_FROM_ALL)
 set(CMAKE_SKIP_INSTALL_RULES OFF)
 
 # rip
@@ -502,6 +503,24 @@ if(NOT ANDROID)
 		"${CMAKE_CURRENT_SOURCE_DIR}/client/arpg/audio.cpp")
 	target_compile_definitions(arpg PRIVATE SDL_MAIN_HANDLED)
 	target_link_libraries(arpg PRIVATE arpgsim rview2_engine rview2_main)
+endif()
+
+if(NOT ANDROID)
+	target_compile_definitions(
+		box3d PRIVATE "$<$<OR:$<CONFIG:Distribution>,$<CONFIG:BleedingEdge>>:NDEBUG>")
+	target_compile_options(
+		box3d PRIVATE "$<$<OR:$<CONFIG:Distribution>,$<CONFIG:BleedingEdge>>:-O3>")
+	add_library(
+		racesim
+		OBJECT
+			"${CMAKE_CURRENT_SOURCE_DIR}/client/race/track.cpp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/client/race/sim.cpp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/client/race/car.cpp")
+	target_link_libraries(racesim PUBLIC box3d::box3d PRIVATE rview2_engine)
+	target_compile_options(racesim PRIVATE -ffp-contract=off)
+	add_executable(racetest "${CMAKE_CURRENT_SOURCE_DIR}/client/racetest/main.cpp")
+	target_compile_definitions(racetest PRIVATE SDL_MAIN_HANDLED)
+	target_link_libraries(racetest PRIVATE racesim rview2_engine)
 endif()
 
 if(NOT ANDROID)
@@ -642,7 +661,6 @@ target_include_directories(
 		"${simdjson_SOURCE_DIR}/include"
 		"${tracy_SOURCE_DIR}/public"
 		"${submodules_path}/vma/include"
-		"${submodules_path}/jolt"
 		"${submodules_path}/meshoptimizer/src"
 		"${PROJECT_BINARY_DIR}/generated/include" # in bin just in case of cross compiling
 		"${PROJECT_SOURCE_DIR}/include")

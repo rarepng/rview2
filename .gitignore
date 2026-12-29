@@ -27,3 +27,5 @@ CMakeLocal.txt
 notes.md
 notes.txt
 temp
+*.map
+*.inc

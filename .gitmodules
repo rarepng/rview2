@@ -28,3 +28,6 @@
 [submodule "sub/meshoptimizer"]
 	path = sub/meshoptimizer
 	url = ../../zeux/meshoptimizer
+[submodule "sub/box3d"]
+	path = sub/box3d
+	url = ../../erincatto/box3d
