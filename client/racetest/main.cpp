@@ -1,6 +1,7 @@
 #include <client/hooks.hpp>
 #include <client/race/sim.hpp>
 #include <client/race/track.hpp>
+#include <client/race/tune.hpp>
 #include <sim/simrt.hpp>
 #include <core/jobs.hpp>
 #include <dbg/metrics.hpp>
@@ -39,6 +40,7 @@ int main(int argc, char** argv) {
 
 	const simcfg cfg = simargs(argc, argv);
 	const char* path = nullptr;
+	const char* tune = nullptr;
 	bool gas = false;
 
 	for (int i = 1; i < argc; ++i) {
@@ -49,6 +51,8 @@ int main(int argc, char** argv) {
 			gas = true;
 		else if (std::strcmp(argv[i], "--track") == 0 && i + 1 < argc)
 			path = argv[++i];
+		else if (std::strcmp(argv[i], "--tune") == 0 && i + 1 < argc)
+			tune = argv[++i];
 	}
 
 	race::track t;
@@ -59,7 +63,8 @@ int main(int argc, char** argv) {
 	else
 		race::trflat(t);
 
-	ok = ok && gsim.init(t, race::tuning{});
+	race::conf rc;
+	ok = ok && (!tune || race::cfload(tune, rc)) && gsim.init(t, rc.tun);
 
 	if (ok && !cfg.replay) {
 		(void)gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::boot), .ref = gsim.boot});
