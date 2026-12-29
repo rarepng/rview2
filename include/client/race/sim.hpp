@@ -4,6 +4,7 @@
 #include <box3d/box3d.h>
 #include <array>
 #include <cstdint>
+#include <inplace_vector>
 
 namespace race {
 
@@ -34,6 +35,11 @@ namespace race {
 	inline constexpr uint8_t HHAND = 1;
 	inline constexpr uint8_t HREWIND = 2;
 	inline constexpr uint8_t HALL = 3;
+
+	inline constexpr uint8_t GREADY = 0;
+	inline constexpr uint8_t GRUN = 1;
+	inline constexpr uint8_t GDONE = 2;
+	inline constexpr float FRAD = 6.0f;
 
 	struct cmd {
 		uint8_t kind = 0;
@@ -69,7 +75,7 @@ namespace race {
 		float gdamp = 0.5f;
 		float adamp = 1.2f;
 		float apitch = 6.0f;
-		float ayaw = 3.0f;
+		float ayaw = 6.0f;
 		float aroll = 6.0f;
 	};
 
@@ -126,9 +132,11 @@ namespace race {
 		uint8_t held;
 		uint8_t booted;
 		int8_t steer, gas, pitch, roll;
-		uint32_t head, count, hold, frac, rewinds, pen;
+		uint32_t head, count, hold, frac, rewinds, pen, ftick;
 		uint8_t scrub;
-		uint8_t pad[7];
+		uint8_t state;
+		int8_t yaw;
+		uint8_t pad;
 	};
 
 	struct view {
@@ -147,8 +155,9 @@ namespace race {
 		float gdist, delta;
 		std::array<float, 4> comp, spin;
 		uint32_t under, ahead, ttick, rtick, air, ground, runs;
-		uint32_t ssteps, pen, rewinds, count;
+		uint32_t ssteps, pen, rewinds, count, ftick;
 		uint8_t scrub;
+		uint8_t state;
 		uint8_t nolerp;
 		tuning tun;
 	};
@@ -182,6 +191,7 @@ struct racesim {
 	b3BodyId body{};
 	race::tpose spawn{};
 	float fall = 0.0f;
+	std::inplace_vector<race::tpoint, 64> finish{};
 	uint64_t boot = 0;
 	race::trec live{};
 	race::ledger led{};

@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
 			std::snprintf(rest, sizeof rest, "%u", gsim.badrest);
 
 		std::printf("racetest: track %s %016llx boxes %u ticks %llu hash %016llx%s pos %.3f %.3f %.3f speed %.2f height %.3f ground %x up %.3f air %u runs %u "
-					"ttick %u rewinds %u pen %u count %u restore %s\n",
+					"ttick %u rewinds %u pen %u count %u restore %s state %u result %u\n",
 					t.name.c_str(),
 					static_cast<unsigned long long>(t.hash),
 					static_cast<unsigned>(t.box.size()),
@@ -145,7 +145,9 @@ int main(int argc, char** argv) {
 					gsim.led.rewinds,
 					gsim.led.pen,
 					gsim.led.count,
-					rest);
+					rest,
+					unsigned{gsim.led.state},
+					gsim.led.ftick);
 	}
 
 	gsim.quit();

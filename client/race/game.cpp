@@ -4,24 +4,33 @@
 #include <client/race/view.hpp>
 #include <sim/simrt.hpp>
 #include <SDL3/SDL_error.h>
+#include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 #include <imgui.h>
+#include <simdjson.h>
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <flat_map>
 #include <inplace_vector>
 #include <ranges>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace {
 
 	constexpr const char* cfpath = "race.json";
+	constexpr const char* bfpath = "race_best.json";
+	constexpr const char* btpath = "race_best.json.tmp";
 	constexpr race::vcfg gvcfg{};
 	constexpr ImGuiWindowFlags wflags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings;
 
@@ -36,13 +45,15 @@ namespace {
 		krleft = 1u << 7,
 		krright = 1u << 8,
 		krewind = 1u << 9,
+		kyleft = 1u << 10,
+		kyright = 1u << 11,
 	};
 
 	enum struct phase : uint8_t { none, ready, run, done };
 
 	struct lastin {
 		uint8_t held = 0;
-		int8_t steer = 0, gas = 0, pitch = 0, roll = 0;
+		int8_t steer = 0, gas = 0, pitch = 0, roll = 0, yaw = 0;
 
 		bool operator==(const lastin&) const = default;
 	};
@@ -50,6 +61,8 @@ namespace {
 	struct best {
 		uint32_t runs = 0, air = 0;
 		float vsq = 0.0f;
+		uint32_t prev = 0;
+		bool done = false;
 	};
 
 	racesim gsim;
@@ -69,6 +82,10 @@ namespace {
 	uint32_t gtdirty = 0;
 	bool gcopen = false;
 	best gbest{};
+
+	std::flat_map<uint64_t, uint32_t> gtimes;
+	uint32_t gtbest = 0;
+	bool gtok = false;
 
 	bool gmopen = false;
 	bool gmdirty = false;
@@ -95,6 +112,10 @@ namespace {
 				return krleft;
 			case SDLK_RIGHT:
 				return krright;
+			case SDLK_Q:
+				return kyleft;
+			case SDLK_E:
+				return kyright;
 			case SDLK_LSHIFT:
 				return krewind;
 			default:
@@ -120,6 +141,76 @@ namespace {
 	void fsave(const char* path, const race::conf& c) noexcept {
 		if (!race::cfsave(path, c))
 			SDL_Log("race: %s did not save: %s", path, SDL_GetError());
+	}
+
+	bool bload() noexcept {
+		const auto bad = [](const char* why) static noexcept {
+			SDL_Log("race: %s: %s, leaving it alone", bfpath, why);
+			return false;
+		};
+
+		simdjson::padded_string text;
+		simdjson::ondemand::parser parser;
+		simdjson::ondemand::document doc;
+		simdjson::ondemand::object o;
+
+		if (const auto e = simdjson::padded_string::load(bfpath).get(text))
+			return !SDL_GetPathInfo(bfpath, nullptr) || bad(simdjson::error_message(e));
+
+		if (const auto e = parser.iterate(text).get(doc))
+			return bad(simdjson::error_message(e));
+
+		if (const auto e = doc["best"].get_object().get(o))
+			return bad(simdjson::error_message(e));
+
+		for (auto r : o) {
+			std::string_view name;
+			uint64_t hash = 0;
+			uint64_t ticks = 0;
+
+			if (const auto e = r.unescaped_key().get(name))
+				return bad(simdjson::error_message(e));
+
+			if (const auto e = r.value().get_uint64().get(ticks))
+				return bad(simdjson::error_message(e));
+
+			const char* end = name.data() + name.size();
+			const auto n = std::from_chars(name.data(), end, hash, 16);
+
+			if (!n || n.ptr != end || !std::in_range<uint32_t>(ticks))
+				return bad("an entry is not \"track hash\":ticks");
+
+			gtimes.insert_or_assign(hash, static_cast<uint32_t>(ticks));
+		}
+
+		return true;
+	}
+
+	void bsave() noexcept {
+		std::string s = "{\"best\":{";
+
+		for (const char* sep = "\n"; const auto& [hash, t] : gtimes) {
+			char line[32];
+			std::snprintf(line, sizeof line, "%s\"%016llx\":%u", std::exchange(sep, ",\n"), static_cast<unsigned long long>(hash), t);
+			s += line;
+		}
+
+		s += "\n}}";
+
+		if (!SDL_SaveFile(btpath, s.data(), s.size()) || !SDL_RenamePath(btpath, bfpath))
+			SDL_Log("race: %s did not save: %s", bfpath, SDL_GetError());
+	}
+
+	constexpr uint64_t tmillis(uint64_t ticks) noexcept {
+		return ticks * 1000u / race::HZ;
+	}
+
+	void tline(const char* pre, uint64_t ms) noexcept {
+		ImGui::Text("%s%u:%02u.%03u",
+					pre,
+					static_cast<unsigned>(ms / 60000u),
+					static_cast<unsigned>(ms / 1000u % 60u),
+					static_cast<unsigned>(ms % 1000u));
 	}
 
 	void cwindow(const race::snap& s) noexcept {
@@ -297,6 +388,10 @@ void client::boot(rvkbucket& mvkobjs) {
 	}
 
 	race::trdrop(gtr, gconf.rmodels, gconf.rpieces);
+	gtok = bload();
+
+	if (const auto it = gtimes.find(gtr.hash); it != gtimes.end())
+		gtbest = it->second;
 
 	if (!gsim.init(gtr, gconf.tun)) {
 		SDL_Log("race: sim init failed, stopping here");
@@ -380,6 +475,18 @@ void client::frame(rvkbucket& mvkobjs) {
 	gbest.air = std::max(gbest.air, s.air);
 	gbest.vsq = std::max(gbest.vsq, vx * vx + vy * vy + vz * vz);
 
+	if (s.state == race::GDONE && !std::exchange(gbest.done, true)) {
+		gbest.prev = gtbest;
+
+		if (gtbest == 0 || s.ftick < gtbest) {
+			gtbest = s.ftick;
+			gtimes.insert_or_assign(gtr.hash, gtbest);
+
+			if (gtok)
+				bsave();
+		}
+	}
+
 	const uint64_t now = SDL_GetTicksNS();
 	const float dt = static_cast<float>(now - std::exchange(gframens, now)) * 1e-9f;
 
@@ -398,10 +505,17 @@ void client::frame(rvkbucket& mvkobjs) {
 		.gas = axis(kgas, kbrake),
 		.pitch = axis(kdive, kclimb),
 		.roll = axis(krright, krleft),
+		.yaw = axis(kyleft, kyright),
 	};
 
 	if (in != glast &&
-		pushcmd(race::ckind::input, {.arg = in.held, .steer = in.steer, .gas = in.gas, .pitch = in.pitch, .roll = in.roll})) {
+		pushcmd(race::ckind::input,
+				{.arg = in.held,
+				 .steer = in.steer,
+				 .gas = in.gas,
+				 .pitch = in.pitch,
+				 .roll = in.roll,
+				 .ref = static_cast<uint8_t>(in.yaw)})) {
 		glast = in;
 		race::vlook(nullptr);
 	}
@@ -426,16 +540,21 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 
 	const race::snap& s = gsnap->s;
 	const auto [vx, vy, vz] = s.vel;
-	const uint64_t ms = (uint64_t{s.rtick} + s.pen) * 1000u / race::HZ;
+	const uint64_t ms = tmillis(uint64_t{s.rtick} + s.pen);
 
 	ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
 
 	if (ImGui::Begin("race", nullptr, flags)) {
 		ImGui::Text("%.0f km/h", static_cast<double>(3.6f * std::sqrt(vx * vx + vy * vy + vz * vz)));
-		ImGui::Text("%u:%02u.%03u",
-					static_cast<unsigned>(ms / 60000u),
-					static_cast<unsigned>(ms / 1000u % 60u),
-					static_cast<unsigned>(ms % 1000u));
+		tline("", ms);
+
+		if (gtbest != 0)
+			tline("best ", tmillis(gtbest));
+
+		if (s.state == race::GDONE && gbest.prev != 0) {
+			const uint64_t was = tmillis(gbest.prev);
+			tline(ms < was ? "-" : "+", ms < was ? was - ms : ms - was);
+		}
 
 		if (s.rewinds > 0)
 			ImGui::Text("rewinds %u  +%u s", s.rewinds, s.pen / race::HZ);

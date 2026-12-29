@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <inplace_vector>
 #include <limits>
 #include <numbers>
 #include <numeric>
@@ -38,6 +39,7 @@ namespace race {
 
 		constexpr uint32_t NONE = 0xFFFFFFFF;
 		constexpr size_t MAXQ = 16384;
+		constexpr size_t MAXF = decltype(racesim::finish)::max_size();
 		constexpr float TILE = 10.0f;
 		constexpr float PX = 1.0f / 64.0f;
 		constexpr std::array<const char*, SCOUNT> NAMES{"race track", "race box", "race wheel", "race disc"};
@@ -85,6 +87,14 @@ namespace race {
 		};
 
 		cam gcam{};
+
+		struct prop {
+			mm::Entity e;
+			uint32_t slot;
+			glm::vec3 pos, scale;
+		};
+
+		std::inplace_vector<prop, 2 * MAXF> gprop{};
 
 		glm::vec3 xyz(const auto& v) noexcept {
 			return glm::vec3(v.x, v.y, v.z);
@@ -379,6 +389,11 @@ namespace race {
 				}
 			}
 
+			for (const prop& p : gprop) {
+				if (p.slot == slot)
+					place(p.e, slot, p.pos, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), p.scale, rgb(255, 70, 200));
+			}
+
 			mm::g_registry.destroy_entity(e);
 		}
 
@@ -425,7 +440,12 @@ namespace race {
 		gmodel.fill(NONE);
 		camp = glm::vec3(1e9f);
 
-		for (mm::Entity& e : std::views::concat(gent, gmark)) {
+		for (const tpoint& f : t.finish | std::views::take(MAXF)) {
+			gprop.push_back({{}, SBOX, xyz(f) + glm::vec3(0.0f, 7.0f, 0.0f), glm::vec3(0.8f, 14.0f, 0.8f)});
+			gprop.push_back({{}, SDISC, xyz(f), glm::vec3(2.0f * FRAD, 1.0f, 2.0f * FRAD)});
+		}
+
+		for (mm::Entity& e : std::views::concat(gent, gmark, gprop | std::views::transform(&prop::e))) {
 			e = mm::g_registry.create_entity(NONE);
 			hide(e);
 		}
@@ -567,7 +587,7 @@ namespace race {
 	}
 
 	void vquit() noexcept {
-		for (const mm::Entity e : std::views::concat(gent, gmark))
+		for (const mm::Entity e : std::views::concat(gent, gmark, gprop | std::views::transform(&prop::e)))
 			hide(e);
 
 		hide(gtrack);

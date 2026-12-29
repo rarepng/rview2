@@ -5,10 +5,12 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <xmmintrin.h>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <ranges>
 
 namespace {
 
@@ -27,8 +29,19 @@ namespace {
 		s.led.count = 0;
 		s.led.rewinds = 0;
 		s.led.pen = 0;
+		s.led.ftick = 0;
+		s.led.state = race::GREADY;
 		rwoff(lref(s.led));
 		s.place();
+	}
+
+	bool afinish(const racesim& s) noexcept {
+		return std::ranges::any_of(s.finish, [&r = s.live](const race::tpoint& f) noexcept {
+			const float x = r.px - f.x;
+			const float y = r.py - f.y;
+			const float z = r.pz - f.z;
+			return x * x + y * y + z * z < race::FRAD * race::FRAD;
+		});
 	}
 
 }
@@ -117,6 +130,13 @@ bool racesim::init(const race::track& t, const race::tuning& tun) noexcept {
 	led.tun = tun;
 	spawn = t.spawn;
 	fall = t.fall;
+
+	if (t.finish.size() > finish.max_size())
+		SDL_Log("race: the track has %u finish points, taking the first %u",
+				static_cast<unsigned>(t.finish.size()),
+				static_cast<unsigned>(finish.max_size()));
+
+	finish.assign_range(t.finish | std::views::take(finish.max_size()));
 	boot = race::hwords(race::hwords(race::HBASIS, &t.hash, 8), &tun, sizeof tun);
 	place();
 	return true;
@@ -141,9 +161,15 @@ void racesim::tick(const cmd* c, uint32_t n, uint64_t) noexcept {
 		apply(c[i]);
 
 	if (led.booted) {
-		if ((led.held & race::HREWIND) != 0) {
+		const bool back = (led.held & race::HREWIND) != 0;
+		const bool done = led.state == race::GDONE;
+
+		if (led.state == race::GREADY && led.gas != 0 && !back)
+			led.state = race::GRUN;
+
+		if (back && !done) {
 			scrub();
-		} else {
+		} else if (!done) {
 			if (led.scrub != RWOFF) {
 				rwoff(lref(led));
 				write();
@@ -169,7 +195,15 @@ void racesim::tick(const cmd* c, uint32_t n, uint64_t) noexcept {
 				rerun(*this);
 		}
 
-		++led.rtick;
+		if (led.state == race::GRUN) {
+			++led.rtick;
+
+			if (!back && afinish(*this)) {
+				led.state = race::GDONE;
+				led.ftick = led.rtick + led.pen;
+			}
+		}
+
 		look();
 	}
 
@@ -197,7 +231,9 @@ void racesim::publish(snap& out) const noexcept {
 	out.pen = led.pen;
 	out.rewinds = led.rewinds;
 	out.count = led.count;
+	out.ftick = led.ftick;
 	out.scrub = led.scrub;
+	out.state = led.state;
 	out.nolerp = vw.nolerp;
 	out.tun = led.tun;
 }
@@ -235,6 +271,7 @@ void racesim::apply(const cmd& c) noexcept {
 			led.gas = c.gas;
 			led.pitch = c.pitch;
 			led.roll = c.roll;
+			led.yaw = static_cast<int8_t>(c.ref);
 			break;
 
 		case ckind::restart:
@@ -309,8 +346,11 @@ void racesim::scrub() noexcept {
 			if (led.count == 0)
 				return false;
 
-			++led.rewinds;
-			led.pen += race::RPEN;
+			if (led.state == race::GRUN) {
+				++led.rewinds;
+				led.pen += race::RPEN;
+			}
+
 			return true;
 		},
 		[](const race::trec&, uint32_t) static noexcept { return true; });

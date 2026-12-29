@@ -32,6 +32,7 @@ void racesim::car() noexcept {
 	const float gas = static_cast<float>(led.gas) / 127.0f;
 	const float pitch = static_cast<float>(led.pitch) / 127.0f;
 	const float roll = static_cast<float>(led.roll) / 127.0f;
+	const float yaw = static_cast<float>(led.yaw) / 127.0f;
 	const bool hand = (led.held & HHAND) != 0;
 
 	const float rate = in * live.steer < 0.0f || std::abs(in) < std::abs(live.steer) ? t.sback : t.srate;
@@ -124,7 +125,7 @@ void racesim::car() noexcept {
 	glm::vec3 wl = glm::conjugate(q) * w;
 
 	if (!ground) {
-		wl += glm::vec3(pitch * t.apitch, in * t.ayaw, roll * t.aroll) * DT;
+		wl += glm::vec3(pitch * t.apitch, yaw * t.ayaw, roll * t.aroll) * DT;
 		wl *= 1.0f - t.adamp * DT;
 		++live.air;
 	} else {
