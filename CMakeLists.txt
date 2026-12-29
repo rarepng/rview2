@@ -666,6 +666,7 @@ target_include_directories(
 		"${tracy_SOURCE_DIR}/public"
 		"${submodules_path}/vma/include"
 		"${submodules_path}/meshoptimizer/src"
+		"${submodules_path}/box3d/include"
 		"${PROJECT_BINARY_DIR}/generated/include" # in bin just in case of cross compiling
 		"${PROJECT_SOURCE_DIR}/include")
 
