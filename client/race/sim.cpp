@@ -1,0 +1,299 @@
+#include <client/race/sim.hpp>
+#include <box3d/collision.h>
+#include <tracy/Tracy.hpp>
+#include <SDL3/SDL_log.h>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <xmmintrin.h>
+#include <array>
+#include <bit>
+#include <cstdint>
+
+namespace {
+
+	race::tpose pose(const race::trec& r) noexcept {
+		return {r.px, r.py, r.pz, r.qx, r.qy, r.qz, r.qw};
+	}
+
+	void rerun(racesim& s) noexcept {
+		s.led.rtick = 0;
+		++s.led.runs;
+		s.place();
+	}
+
+}
+
+bool racesim::init(const race::track& t, const race::tuning& tun) noexcept {
+	auto bad = [this](const char* why) noexcept {
+		SDL_Log("race: %s", why);
+		quit();
+		return false;
+	};
+
+	b3WorldDef wd = b3DefaultWorldDef();
+	wd.gravity = b3Vec3{0.0f, 0.0f, 0.0f};
+	wd.enableSleep = false;
+	wd.workerCount = 1;
+	world = b3CreateWorld(&wd);
+
+	if (!b3World_IsValid(world))
+		return bad("the world is invalid");
+
+	b3BodyDef bd = b3DefaultBodyDef();
+	b3ShapeDef sd = b3DefaultShapeDef();
+	sd.filter.categoryBits = 1;
+	sd.baseMaterial.friction = 0.6f;
+
+	for (const race::tbox& b : t.box) {
+		bd.position = b3Pos{b.x, b.y, b.z};
+		bd.rotation = b3Quat{{b.qx, b.qy, b.qz}, b.qw};
+		sd.baseMaterial.userMaterialId = b.model;
+
+		const b3BodyId id = b3CreateBody(world, &bd);
+		const b3BoxHull hull = b3MakeBoxHull(b.hx, b.hy, b.hz);
+
+		if (!b3Body_IsValid(id) || !b3Shape_IsValid(b3CreateHullShape(id, &sd, &hull.base)))
+			return bad("a box of the track is invalid");
+	}
+
+	bd = b3DefaultBodyDef();
+	bd.type = b3_dynamicBody;
+	bd.enableSleep = false;
+	body = b3CreateBody(world, &bd);
+
+	if (!b3Body_IsValid(body))
+		return bad("the car's body is invalid");
+
+	static constexpr std::array<b3Vec3, 12> PTS{{
+		{0.80f, -0.10f, 1.60f},
+		{-0.80f, -0.10f, 1.60f},
+		{0.80f, -0.10f, -1.60f},
+		{-0.80f, -0.10f, -1.60f},
+		{0.95f, 0.12f, 2.15f},
+		{-0.95f, 0.12f, 2.15f},
+		{0.95f, 0.12f, -2.15f},
+		{-0.95f, 0.12f, -2.15f},
+		{0.70f, 0.46f, 0.80f},
+		{-0.70f, 0.46f, 0.80f},
+		{0.70f, 0.46f, -1.30f},
+		{-0.70f, 0.46f, -1.30f},
+	}};
+
+	b3HullData* hull = b3CreateHull(PTS.data(), 12, 12);
+
+	if (!hull)
+		return bad("the car's hull is invalid");
+
+	sd = b3DefaultShapeDef();
+	sd.filter.categoryBits = 2;
+	sd.baseMaterial.friction = 0.05f;
+
+	const b3ShapeId shape = b3CreateHullShape(body, &sd, hull);
+	b3DestroyHull(hull);
+
+	if (!b3Shape_IsValid(shape))
+		return bad("the car's shape is invalid");
+
+	b3Body_SetMassData(body,
+					   b3MassData{
+						   .mass = race::MASS,
+						   .center = {0.0f, 0.0f, 0.0f},
+						   .inertia = {{race::IPITCH, 0.0f, 0.0f}, {0.0f, race::IYAW, 0.0f}, {0.0f, 0.0f, race::IROLL}},
+					   });
+
+	live = {};
+	led = {};
+	vw = {};
+	led.tun = tun;
+	spawn = t.spawn;
+	fall = t.fall;
+	boot = race::hwords(race::hwords(race::HBASIS, &t.hash, 8), &tun, sizeof tun);
+	place();
+	return true;
+}
+
+void racesim::quit() noexcept {
+	if (b3World_IsValid(world))
+		b3DestroyWorld(world);
+
+	world = {};
+	body = {};
+}
+
+void racesim::tick(const cmd* c, uint32_t n, uint64_t) noexcept {
+	const uint32_t csr = _mm_getcsr();
+	_mm_setcsr(0x1F80u);
+	vw.p0 = pose(live);
+	vw.nolerp = 0;
+
+	for (uint32_t i = 0; i < n; ++i)
+		apply(c[i]);
+
+	if (led.booted) {
+		car();
+
+		{
+			ZoneScopedN("racestep");
+			b3World_Step(world, race::DT, race::SUBSTEPS);
+		}
+
+		read();
+		++live.ttick;
+		++led.rtick;
+
+		if (live.py < live.theight - fall)
+			rerun(*this);
+
+		look();
+	}
+
+	_mm_setcsr(csr);
+}
+
+void racesim::publish(snap& out) const noexcept {
+	out.p0 = vw.p0;
+	out.p1 = pose(live);
+	out.vel = {live.vx, live.vy, live.vz};
+	out.gpos = vw.gpos;
+	out.gnor = vw.gnor;
+	out.gdist = vw.gdist;
+	out.delta = vw.delta;
+	out.comp = live.comp;
+	out.spin = live.spin;
+	out.under = vw.under;
+	out.ahead = vw.ahead;
+	out.ttick = live.ttick;
+	out.rtick = led.rtick;
+	out.air = live.air;
+	out.ground = live.ground;
+	out.runs = led.runs;
+	out.nolerp = vw.nolerp;
+	out.tun = led.tun;
+}
+
+uint64_t racesim::hash() const noexcept {
+	return race::hwords(race::hwords(race::HBASIS, &live, sizeof live), &led, sizeof led);
+}
+
+void racesim::apply(const cmd& c) noexcept {
+	using race::ckind;
+	const auto kind = static_cast<ckind>(c.kind);
+
+	if (!led.booted && kind != ckind::boot)
+		return;
+
+	switch (kind) {
+		case ckind::boot:
+			if (led.booted)
+				break;
+
+			led.boot = c.ref;
+			led.booted = 1;
+
+			if (c.ref != boot)
+				SDL_Log("race: this journal was made with another track or tuning");
+
+			break;
+
+		case ckind::input:
+			if ((c.arg & ~race::HALL) != 0)
+				return;
+
+			led.held = c.arg;
+			led.steer = c.steer;
+			led.gas = c.gas;
+			led.pitch = c.pitch;
+			led.roll = c.roll;
+			break;
+
+		case ckind::restart:
+			rerun(*this);
+			break;
+
+		case ckind::tune:
+			if (c.arg < race::TF.size()) {
+				const race::tfield& f = race::TF[c.arg];
+				const float v = std::bit_cast<float>(static_cast<uint32_t>(c.ref));
+
+				if (v >= f.lo && v <= f.hi)
+					led.tun.*f.m = v;
+			}
+
+			break;
+
+		default:
+			break;
+	}
+
+	led.lastseq = c.seq;
+}
+
+void racesim::place() noexcept {
+	live = {};
+	live.px = spawn.x;
+	live.py = spawn.y + 0.3f;
+	live.pz = spawn.z;
+	live.qx = spawn.qx;
+	live.qy = spawn.qy;
+	live.qz = spawn.qz;
+	live.qw = spawn.qw;
+	live.theight = live.py;
+	write();
+	vw.nolerp = 1;
+}
+
+void racesim::read() noexcept {
+	const b3WorldTransform x = b3Body_GetTransform(body);
+	const b3Vec3 v = b3Body_GetLinearVelocity(body);
+	const b3Vec3 w = b3Body_GetAngularVelocity(body);
+	live.px = static_cast<float>(x.p.x);
+	live.py = static_cast<float>(x.p.y);
+	live.pz = static_cast<float>(x.p.z);
+	live.qx = x.q.v.x;
+	live.qy = x.q.v.y;
+	live.qz = x.q.v.z;
+	live.qw = x.q.s;
+	live.vx = v.x;
+	live.vy = v.y;
+	live.vz = v.z;
+	live.wx = w.x;
+	live.wy = w.y;
+	live.wz = w.z;
+}
+
+void racesim::write() noexcept {
+	b3Body_Disable(body);
+	b3Body_Enable(body);
+	b3Body_SetTransform(body, b3Pos{live.px, live.py, live.pz}, b3Quat{{live.qx, live.qy, live.qz}, live.qw});
+	b3Body_SetLinearVelocity(body, b3Vec3{live.vx, live.vy, live.vz});
+	b3Body_SetAngularVelocity(body, b3Vec3{live.wx, live.wy, live.wz});
+}
+
+void racesim::look() noexcept {
+	ZoneScopedN("racelook");
+	constexpr float DOWN = 400.0f;
+	constexpr float AHEAD = 80.0f;
+
+	b3QueryFilter road = b3DefaultQueryFilter();
+	road.maskBits = 1;
+
+	const glm::quat q(live.qw, live.qx, live.qy, live.qz);
+	const glm::vec3 o = glm::vec3(live.px, live.py, live.pz) + q * glm::vec3(0.0f, 0.3f, 0.0f);
+	const glm::vec3 d = q * glm::vec3(0.0f, 0.0f, AHEAD);
+	const b3RayResult g = b3World_CastRayClosest(world, b3Pos{live.px, live.py, live.pz}, b3Vec3{0.0f, -DOWN, 0.0f}, road);
+	const b3RayResult a = b3World_CastRayClosest(world, b3Pos{o.x, o.y, o.z}, b3Vec3{d.x, d.y, d.z}, road);
+
+	if (g.hit) {
+		vw.gpos = {static_cast<float>(g.point.x), static_cast<float>(g.point.y), static_cast<float>(g.point.z)};
+		vw.gnor = {g.normal.x, g.normal.y, g.normal.z};
+		vw.gdist = g.fraction * DOWN;
+		vw.under = static_cast<uint32_t>(g.userMaterialId);
+	} else {
+		vw.gpos = {};
+		vw.gnor = {};
+		vw.gdist = -1.0f;
+		vw.under = 0;
+	}
+
+	vw.ahead = a.hit ? static_cast<uint32_t>(a.userMaterialId) : 0;
+}

@@ -1,0 +1,151 @@
+#include <client/race/track.hpp>
+#include <SDL3/SDL_log.h>
+#include <simdjson.h>
+#include <cmath>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+namespace {
+
+	uint64_t thash(const race::track& t) noexcept {
+		uint64_t h = race::hwords(race::HBASIS, t.box.data(), t.box.size() * sizeof(race::tbox));
+		h = race::hwords(h, &t.spawn, sizeof t.spawn);
+		h = race::hwords(h, &t.fall, sizeof t.fall);
+		return race::hwords(h, t.finish.data(), t.finish.size() * sizeof(race::tpoint));
+	}
+
+	bool row(auto v, auto& out) noexcept {
+		simdjson::ondemand::array a;
+
+		if (v.get_array().get(a))
+			return false;
+
+		auto it = a.begin();
+		const auto end = a.end();
+
+		template for (auto& o : out) {
+			if (it == end)
+				return false;
+
+			if constexpr (std::is_same_v<std::remove_cvref_t<decltype(o)>, uint32_t>) {
+				uint64_t n = 0;
+
+				if ((*it).get_uint64().get(n) || !std::in_range<uint32_t>(n))
+					return false;
+
+				o = static_cast<uint32_t>(n);
+			} else {
+				double n = 0.0;
+
+				if ((*it).get_double().get(n))
+					return false;
+
+				o = static_cast<float>(n);
+			}
+
+			++it;
+		}
+
+		return it == end;
+	}
+
+	bool unit(auto& o) noexcept {
+		const double x = o.qx;
+		const double y = o.qy;
+		const double z = o.qz;
+		const double w = o.qw;
+		const double l = std::sqrt(x * x + y * y + z * z + w * w);
+
+		if (!(l > 0.0))
+			return false;
+
+		o.qx = static_cast<float>(x / l);
+		o.qy = static_cast<float>(y / l);
+		o.qz = static_cast<float>(z / l);
+		o.qw = static_cast<float>(w / l);
+		return true;
+	}
+
+}
+
+bool race::trload(const char* path, track& t) noexcept {
+	auto bad = [path](const char* why) noexcept {
+		SDL_Log("race: %s: %s", path, why);
+		return false;
+	};
+
+	simdjson::padded_string text;
+	simdjson::ondemand::parser parser;
+	simdjson::ondemand::document doc;
+
+	if (const auto e = simdjson::padded_string::load(path).get(text))
+		return bad(simdjson::error_message(e));
+
+	if (const auto e = parser.iterate(text).get(doc))
+		return bad(simdjson::error_message(e));
+
+	uint64_t version = 0;
+
+	if (doc["version"].get_uint64().get(version) || version != 1)
+		return bad("not a version 1 track");
+
+	track n;
+	std::string_view name;
+
+	if (doc["name"].get_string().get(name))
+		return bad("no name");
+
+	n.name = name;
+
+	if (!row(doc["spawn"], n.spawn) || !unit(n.spawn))
+		return bad("bad spawn");
+
+	double kill = 0.0;
+
+	if (doc["kill"].get_double().get(kill) || !(kill < n.spawn.y))
+		return bad("kill is not a height below the spawn");
+
+	n.fall = static_cast<float>(n.spawn.y - kill);
+
+	simdjson::ondemand::array finish;
+
+	if (doc["finish"].get_array().get(finish))
+		return bad("no finish");
+
+	for (auto r : finish) {
+		if (!row(r, n.finish.emplace_back()))
+			return bad("bad finish point");
+	}
+
+	simdjson::ondemand::array boxes;
+
+	if (doc["boxes"].get_array().get(boxes))
+		return bad("no boxes");
+
+	for (auto r : boxes) {
+		tbox& b = n.box.emplace_back();
+
+		if (!row(r, b) || !unit(b))
+			return bad("bad box");
+	}
+
+	if (n.box.empty())
+		return bad("no boxes");
+
+	n.hash = thash(n);
+	t = std::move(n);
+	return true;
+}
+
+void race::trflat(track& t) noexcept {
+	t.name = "flat";
+	t.box = {
+		tbox{1, 0.0f, -0.25f, 900.0f, 0.0f, 0.0f, 0.0f, 1.0f, 100.0f, 0.25f, 1000.0f},
+		tbox{2, 0.0f, 2.87f, 600.0f, -0.10452846f, 0.0f, 0.0f, 0.9945219f, 6.0f, 0.25f, 15.0f},
+	};
+	t.finish = {tpoint{0.0f, 1.0f, 1500.0f}};
+	t.spawn = tpose{0.0f, 0.6f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+	t.fall = 50.0f;
+	t.hash = thash(t);
+}
