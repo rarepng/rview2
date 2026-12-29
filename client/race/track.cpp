@@ -1,19 +1,13 @@
 #include <client/race/track.hpp>
 #include <SDL3/SDL_log.h>
 #include <simdjson.h>
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 
 namespace {
-
-	uint64_t thash(const race::track& t) noexcept {
-		uint64_t h = race::hwords(race::HBASIS, t.box.data(), t.box.size() * sizeof(race::tbox));
-		h = race::hwords(h, &t.spawn, sizeof t.spawn);
-		h = race::hwords(h, &t.fall, sizeof t.fall);
-		return race::hwords(h, t.finish.data(), t.finish.size() * sizeof(race::tpoint));
-	}
 
 	bool row(auto v, auto& out) noexcept {
 		simdjson::ondemand::array a;
@@ -67,6 +61,39 @@ namespace {
 		return true;
 	}
 
+}
+
+void race::trhash(track& t) noexcept {
+	uint64_t h = hwords(HBASIS, t.box.data(), t.box.size() * sizeof(tbox));
+	h = hwords(h, &t.spawn, sizeof t.spawn);
+	h = hwords(h, &t.fall, sizeof t.fall);
+	t.hash = hwords(h, t.finish.data(), t.finish.size() * sizeof(tpoint));
+}
+
+void race::trdrop(track& t, std::span<const uint32_t> models, std::span<const rpiece> pieces) noexcept {
+	if (models.empty() && pieces.empty())
+		return;
+
+	for (const uint32_t m : models) {
+		if (!std::ranges::contains(t.box, m, &tbox::model))
+			SDL_Log("race: no box to remove for model %u", m);
+	}
+
+	for (const rpiece& r : pieces) {
+		if (std::ranges::none_of(t.box, [&](const tbox& b) noexcept { return ispiece(t, b, r); }))
+			SDL_Log("race: no box to remove for piece %u %.2f %.2f %.2f",
+					r.model,
+					static_cast<double>(r.x),
+					static_cast<double>(r.y),
+					static_cast<double>(r.z));
+	}
+
+	std::erase_if(t.box, [&](const tbox& b) noexcept {
+		return std::ranges::contains(models, b.model) ||
+			std::ranges::any_of(pieces, [&](const rpiece& r) noexcept { return ispiece(t, b, r); });
+	});
+
+	trhash(t);
 }
 
 bool race::trload(const char* path, track& t) noexcept {
@@ -133,7 +160,7 @@ bool race::trload(const char* path, track& t) noexcept {
 	if (n.box.empty())
 		return bad("no boxes");
 
-	n.hash = thash(n);
+	trhash(n);
 	t = std::move(n);
 	return true;
 }
@@ -147,5 +174,5 @@ void race::trflat(track& t) noexcept {
 	t.finish = {tpoint{0.0f, 1.0f, 1500.0f}};
 	t.spawn = tpose{0.0f, 0.6f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 	t.fall = 50.0f;
-	t.hash = thash(t);
+	trhash(t);
 }

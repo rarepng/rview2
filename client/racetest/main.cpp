@@ -64,7 +64,12 @@ int main(int argc, char** argv) {
 		race::trflat(t);
 
 	race::conf rc;
-	ok = ok && (!tune || race::cfload(tune, rc)) && gsim.init(t, rc.tun);
+	ok = ok && (!tune || race::cfload(tune, rc));
+
+	if (ok)
+		race::trdrop(t, rc.rmodels, rc.rpieces);
+
+	ok = ok && gsim.init(t, rc.tun);
 
 	if (ok && !cfg.replay) {
 		(void)gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::boot), .ref = gsim.boot});

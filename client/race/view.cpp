@@ -21,6 +21,7 @@
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <stdexcept>
@@ -66,7 +67,10 @@ namespace race {
 		std::array<uint32_t, SCOUNT> gload{};
 		std::array<uint32_t, SCOUNT> gmodel{};
 		std::array<mm::Entity, 7> gent{};
+		std::array<mm::Entity, MARKS> gmark{};
+		size_t gshown = 0;
 		mm::Entity gtrack{};
+		std::optional<tbox> glook;
 		glm::vec3 camd{};
 		glm::vec3 camu{};
 		glm::vec3 camp{};
@@ -74,6 +78,13 @@ namespace race {
 		struct vtx {
 			glm::vec3 p, n;
 		};
+
+		struct cam {
+			glm::vec3 pos, f, r, u;
+			float th, aspect;
+		};
+
+		cam gcam{};
 
 		glm::vec3 xyz(const auto& v) noexcept {
 			return glm::vec3(v.x, v.y, v.z);
@@ -357,6 +368,17 @@ namespace race {
 			if (slot < SCOUNT)
 				gmodel[slot] = g_scene.modelIDs[d];
 
+			if (slot == SBOX) {
+				for (const mm::Entity m : gmark | std::views::take(gshown)) {
+					if (!mm::g_registry.is_valid(m))
+						continue;
+
+					const uint32_t i = mm::g_registry.get_dense_index(m);
+					g_scene.modelIDs[i] = gmodel[SBOX];
+					mm::g_registry.is_visible[i] = true;
+				}
+			}
+
 			mm::g_registry.destroy_entity(e);
 		}
 
@@ -403,7 +425,7 @@ namespace race {
 		gmodel.fill(NONE);
 		camp = glm::vec3(1e9f);
 
-		for (mm::Entity& e : gent) {
+		for (mm::Entity& e : std::views::concat(gent, gmark)) {
 			e = mm::g_registry.create_entity(NONE);
 			hide(e);
 		}
@@ -471,20 +493,81 @@ namespace race {
 
 		camp = p;
 
-		const glm::vec3 cu = std::abs(glm::dot(camd, camu)) > 0.995f ? up : camu;
-		const glm::vec3 tgt = p + cu * 0.9f;
-		const glm::vec3 pos = tgt - camd * (c.dist + c.distadd * std::min(sp / 70.0f, 1.5f)) + cu * c.height;
-		const float fov = c.fov + c.fovadd * std::clamp(sp / 80.0f, 0.0f, 1.2f);
+		glm::vec3 cu = std::abs(glm::dot(camd, camu)) > 0.995f ? up : camu;
+		glm::vec3 tgt = p + cu * 0.9f;
+		glm::vec3 pos = tgt - camd * (c.dist + c.distadd * std::min(sp / 70.0f, 1.5f)) + cu * c.height;
+		float fov = c.fov + c.fovadd * std::clamp(sp / 80.0f, 0.0f, 1.2f);
+		tgt += camd * 6.0f;
+
+		if (glook) {
+			tgt = xyz(*glook);
+			pos = tgt + glm::normalize(glm::vec3(0.6f, 0.5f, 0.6f)) * (12.0f + 2.5f * std::max({glook->hx, glook->hy, glook->hz}));
+			cu = wup;
+			fov = c.fov;
+		}
+
 		const auto [w, h] = mvkobjs.schain.extent;
 		const float aspect = static_cast<float>(std::max(w, 1u)) / static_cast<float>(std::max(h, 1u));
+		const float fovy = glm::radians(fov);
+		const glm::vec3 f = glm::normalize(tgt - pos);
+		const glm::vec3 r = glm::normalize(glm::cross(f, cu));
+		gcam = {pos, f, r, glm::cross(r, f), std::tan(fovy * 0.5f), aspect};
 
-		vkrenderer::persviewproj[0] = glm::lookAt(pos, tgt + camd * 6.0f, cu);
-		vkrenderer::persviewproj[1] = glm::perspectiveZO(glm::radians(fov), aspect, c.nearz, c.farz);
+		vkrenderer::persviewproj[0] = glm::lookAt(pos, tgt, cu);
+		vkrenderer::persviewproj[1] = glm::perspectiveZO(fovy, aspect, c.nearz, c.farz);
 		rview::core::camwpos = pos;
 	}
 
+	int32_t vpick(const track& t, float mx, float my) noexcept {
+		ZoneScopedN("racepick");
+		const auto& [pos, f, r, u, th, aspect] = gcam;
+		const glm::vec3 dir = glm::normalize(f + r * ((2.0f * mx - 1.0f) * th * aspect) + u * ((1.0f - 2.0f * my) * th));
+		float best = std::numeric_limits<float>::max();
+		int32_t hit = -1;
+
+		for (const auto [i, b] : t.box | std::views::enumerate) {
+			const glm::quat q = glm::conjugate(rot(b));
+			const glm::vec3 o = q * (pos - xyz(b));
+			const glm::vec3 k = 1.0f / (q * dir);
+			const glm::vec3 h(b.hx, b.hy, b.hz);
+			const glm::vec3 t0 = (-h - o) * k;
+			const glm::vec3 t1 = (h - o) * k;
+			const glm::vec3 lo = glm::min(t0, t1);
+			const glm::vec3 hi = glm::max(t0, t1);
+			const float in = std::max({lo.x, lo.y, lo.z});
+
+			if (in > 0.0f && in < best && in <= std::min({hi.x, hi.y, hi.z})) {
+				best = in;
+				hit = static_cast<int32_t>(i);
+			}
+		}
+
+		return hit;
+	}
+
+	void vmark(const track& t, std::span<const mark> m) noexcept {
+		ZoneScopedN("racemark");
+		constexpr std::array<uint32_t, 3> tint{rgb(255, 200, 40), rgb(60, 190, 255), rgb(230, 50, 40)};
+		gshown = std::min<size_t>(m.size(), MARKS);
+
+		for (const auto& [e, k] : std::views::zip(gmark, m)) {
+			const tbox& b = t.box[k.box];
+			place(e, SBOX, xyz(b), rot(b), glm::vec3(b.hx, b.hy, b.hz) * 2.0f + 0.1f, tint[k.colour]);
+		}
+
+		for (const mm::Entity e : gmark | std::views::drop(gshown))
+			hide(e);
+	}
+
+	void vlook(const tbox* b) noexcept {
+		if (b)
+			glook = *b;
+		else
+			glook.reset();
+	}
+
 	void vquit() noexcept {
-		for (const mm::Entity e : gent)
+		for (const mm::Entity e : std::views::concat(gent, gmark))
 			hide(e);
 
 		hide(gtrack);

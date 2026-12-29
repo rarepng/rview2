@@ -4,6 +4,7 @@
 #include <SDL3/SDL_log.h>
 #include <simdjson.h>
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <string_view>
 #include <utility>
@@ -23,6 +24,23 @@ namespace {
 				return e;
 
 			if (const auto e = fn(name, r.value()))
+				return e;
+		}
+
+		return simdjson::SUCCESS;
+	}
+
+	simdjson::error_code aitems(auto&& v, auto&& fn) noexcept {
+		simdjson::ondemand::array a;
+
+		if (const auto e = v.get_array().get(a))
+			return e;
+
+		for (auto r : a) {
+			if (const auto e = r.error())
+				return e;
+
+			if (const auto e = fn(r))
 				return e;
 		}
 
@@ -69,9 +87,51 @@ bool race::cfload(const char* path, conf& c) noexcept {
 		return e;
 	};
 
+	const auto model = [&](auto v) noexcept {
+		uint64_t m = 0;
+
+		if (const auto e = v.get_uint64().get(m))
+			return e;
+
+		if (!std::in_range<uint32_t>(m))
+			return simdjson::NUMBER_OUT_OF_RANGE;
+
+		n.rmodels.push_back(static_cast<uint32_t>(m));
+		return simdjson::SUCCESS;
+	};
+
+	const auto piece = [&](auto v) noexcept {
+		uint64_t m = 0;
+		std::array<double, 3> x{};
+		uint32_t k = 0;
+		bool ok = true;
+
+		const auto e = aitems(v, [&](auto i) noexcept {
+			ok = ok && k < 4 && !(k == 0 ? i.get_uint64().get(m) : i.get_double().get(x[k - 1]));
+			++k;
+			return simdjson::SUCCESS;
+		});
+
+		if (e && e != simdjson::INCORRECT_TYPE)
+			return e;
+
+		if (ok && k == 4 && std::in_range<uint32_t>(m))
+			n.rpieces.push_back({static_cast<uint32_t>(m), static_cast<float>(x[0]), static_cast<float>(x[1]), static_cast<float>(x[2])});
+		else
+			SDL_Log("race: %s: a piece is not [model,x,y,z], skipping it", path);
+
+		return simdjson::SUCCESS;
+	};
+
 	const auto root = [&](std::string_view name, auto v) noexcept {
 		if (name == "tune")
 			return ofields(v, tune);
+
+		if (name == "models")
+			return aitems(v, model);
+
+		if (name == "pieces")
+			return aitems(v, piece);
 
 		if (name != "track")
 			return skip(name);
@@ -105,14 +165,38 @@ bool race::cfsave(const char* path, const conf& c) noexcept {
 
 	s += "\",\n\"tune\":{";
 
-	for (const char* sep = "\n"; const tfield& f : TF) {
+	const auto put = [&s](auto x) noexcept {
 		char num[16];
-		const auto [end, _] = std::to_chars(num, num + sizeof num, c.tun.*f.m);
+		s.append(num, std::to_chars(num, num + sizeof num, x).ptr);
+	};
 
-		s.append(std::exchange(sep, ",\n")).append(1, '"').append(f.name).append("\":").append(num, end);
+	for (const char* sep = "\n"; const tfield& f : TF) {
+		s.append(std::exchange(sep, ",\n")).append(1, '"').append(f.name).append("\":");
+		put(c.tun.*f.m);
 	}
 
-	s += "\n}}";
+	s += "\n},\n\"models\":[";
+
+	for (const char* sep = ""; const uint32_t m : c.rmodels) {
+		s += std::exchange(sep, ",");
+		put(m);
+	}
+
+	s += "],\n\"pieces\":[";
+
+	for (const char* sep = "["; const auto& [m, x, y, z] : c.rpieces) {
+		s += std::exchange(sep, ",[");
+		put(m);
+
+		for (const float v : {x, y, z}) {
+			s += ',';
+			put(v);
+		}
+
+		s += ']';
+	}
+
+	s += "]}";
 
 	const std::string tmp = std::string{path} + ".tmp";
 	return SDL_SaveFile(tmp.c_str(), s.data(), s.size()) && SDL_RenamePath(tmp.c_str(), path);

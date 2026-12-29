@@ -1,7 +1,9 @@
 #pragma once
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -58,7 +60,23 @@ namespace race {
 		uint64_t hash = 0;
 	};
 
+	struct rpiece {
+		uint32_t model;
+		float x, y, z;
+
+		bool operator==(const rpiece&) const = default;
+	};
+
+	static_assert(sizeof(rpiece) == 16);
+
+	inline bool ispiece(const track& t, const tbox& b, const rpiece& r) noexcept {
+		return b.model == r.model && std::abs(b.x - t.spawn.x - r.x) <= 0.05f && std::abs(b.y - t.spawn.y - r.y) <= 0.05f &&
+			std::abs(b.z - t.spawn.z - r.z) <= 0.05f;
+	}
+
 	bool trload(const char* path, track& t) noexcept;
 	void trflat(track& t) noexcept;
+	void trhash(track& t) noexcept;
+	void trdrop(track& t, std::span<const uint32_t> models, std::span<const rpiece> pieces) noexcept;
 
 }
