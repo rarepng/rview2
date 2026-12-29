@@ -1,7 +1,10 @@
 #include <client/arpg/sim.hpp>
+#include <sim/rewind.hpp>
 #include <tracy/Tracy.hpp>
 
 using namespace arpg;
+
+static_assert(SCOFF == RWOFF && SCBACK == RWBACK && SCHELD == RWHELD);
 
 void arpgsim::ulog(uint32_t s) noexcept {
 	const uint32_t i = live.world.uhead;
@@ -24,14 +27,10 @@ void arpgsim::ulog(uint32_t s) noexcept {
 
 void arpgsim::push() noexcept {
 	live.world.spentat = led.spent;
-	const uint32_t h = led.head;
-	hist[h] = live;
 	if (flags & FCHECK)
-		hhash[h] = hwords(hwords(HBASIS, &live, sizeof live), &evt, sizeof evt);
+		hhash[led.head] = hwords(hwords(HBASIS, &live, sizeof live), &evt, sizeof evt);
 
-	led.head = (h + 1) & (NHIST - 1);
-	if (led.count < NHIST)
-		++led.count;
+	rwpush(hist, {led.head, led.count, led.hold, led.rfrac, led.scrub}, live);
 }
 
 void arpgsim::scrub() noexcept {
@@ -39,10 +38,8 @@ void arpgsim::scrub() noexcept {
 	vw.ssteps = 0;
 	vw.stopedge = 0;
 	vw.undied = 0;
-	if (led.scrub == SCOFF) {
-		led.scrub = SCBACK;
-		led.hold = 0;
-		led.rfrac = 0;
+	const uint8_t scene = live.world.scene;
+	const auto begin = [&] noexcept {
 		led.stop = RSNONE;
 		vw.ax = live.pl.x;
 		vw.az = live.pl.z;
@@ -50,52 +47,26 @@ void arpgsim::scrub() noexcept {
 		led.hchain = hwords(hwords(led.hchain, &live, sizeof live), &evt, sizeof evt);
 		if (live.world.gained - live.world.bought - led.spent < tun.racost) {
 			led.stop = RSSAND;
-			led.scrub = SCHELD;
-			vw.stopedge = 1;
-			vw.nolerp = 1;
-			return;
+			return false;
 		}
 		led.spent += tun.racost;
+		return true;
+	};
+	const auto step = [&](const trec& r, uint32_t h) noexcept { return back(r, h); };
+	const auto [steps, _, stopped] = rwback(hist,
+		{led.head, led.count, led.hold, led.rfrac, led.scrub},
+		{tun.rcatch, tun.rmin, tun.raccel, tun.rstep},
+		begin, step);
+	if (stopped) {
+		if (led.stop == RSNONE)
+			led.stop = RSEND;
+		vw.stopedge = 1;
 	}
-	if (led.scrub == SCHELD) {
-		vw.nolerp = 1;
-		return;
-	}
-	++led.hold;
-	if (led.hold <= tun.rcatch) {
-		vw.nolerp = 1;
-		return;
-	}
-	const uint64_t t = led.hold - tun.rcatch;
-	const uint64_t maxRate = static_cast<uint64_t>(tun.rstep) * 256ull;
-	uint64_t rate64 = static_cast<uint64_t>(tun.rmin) + (t * 256ull) / static_cast<uint64_t>(tun.raccel);
-	if (rate64 > maxRate)
-		rate64 = maxRate;
-	led.rfrac += static_cast<uint32_t>(rate64);
-	const uint32_t n = led.rfrac >> 8;
-	led.rfrac &= 255u;
-	const uint8_t startScene = live.world.scene;
-	for (uint32_t k = 0; k < n; ++k) {
-		if (!back()) {
-			led.scrub = SCHELD;
-			vw.stopedge = 1;
-			break;
-		}
-		++vw.ssteps;
-	}
-	const bool crossedScene = (live.world.scene != startScene);
-	vw.nolerp = (crossedScene || vw.ssteps == 0) ? 1 : 0;
+	vw.ssteps = static_cast<uint8_t>(steps);
+	vw.nolerp = live.world.scene != scene || steps == 0;
 }
 
-bool arpgsim::back() noexcept {
-	if (led.count == 0) {
-		led.stop = RSEND;
-		return false;
-	}
-
-	const uint32_t h = (led.head + NHIST - 1) & (NHIST - 1);
-	const trec& r = hist[h];
-
+bool arpgsim::back(const trec& r, uint32_t h) noexcept {
 	if (r.world.uhead < led.ulow) {
 		led.stop = RSGROUND;
 		return false;
@@ -142,8 +113,6 @@ bool arpgsim::back() noexcept {
 	}
 
 	live = r;
-	led.head = h;
-	--led.count;
 	++led.depth;
 
 	if ((flags & FCHECK) && hwords(hwords(HBASIS, &live, sizeof live), &evt, sizeof evt) != hhash[h]) [[unlikely]]

@@ -852,7 +852,7 @@ struct arpgsim {
 
 
 	void push() noexcept;
-	bool back() noexcept;
+	bool back(const arpg::trec& r, uint32_t h) noexcept;
 	void ulog(uint32_t s) noexcept;
 
 
