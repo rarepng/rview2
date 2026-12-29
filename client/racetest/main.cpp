@@ -43,6 +43,7 @@ int main(int argc, char** argv) {
 	const char* tune = nullptr;
 	bool gas = false;
 	bool rew = false;
+	bool wall = false;
 
 	for (int i = 1; i < argc; ++i) {
 		if (!argv[i])
@@ -50,6 +51,10 @@ int main(int argc, char** argv) {
 
 		if (std::strcmp(argv[i], "--gas") == 0)
 			gas = true;
+		else if (std::strcmp(argv[i], "--wall") == 0)
+			gas = wall = true;
+		else if (std::strcmp(argv[i], "--plain") == 0)
+			gsim.plain = true;
 		else if (std::strcmp(argv[i], "--rewind") == 0)
 			rew = true;
 		else if (std::strcmp(argv[i], "--track") == 0 && i + 1 < argc)
@@ -58,10 +63,13 @@ int main(int argc, char** argv) {
 			tune = argv[++i];
 	}
 
+	const int8_t steer = wall ? int8_t{3} : int8_t{0};
 	race::track t;
 	bool ok = true;
 
-	if (path)
+	if (wall)
+		race::trwall(t);
+	else if (path)
 		ok = race::trload(path, t);
 	else
 		race::trflat(t);
@@ -78,7 +86,7 @@ int main(int argc, char** argv) {
 		(void)gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::boot), .ref = gsim.boot});
 
 		if (gas)
-			(void)gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::input), .gas = 127});
+			(void)gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::input), .steer = steer, .gas = 127});
 	}
 
 	int code = 0;
@@ -95,7 +103,7 @@ int main(int argc, char** argv) {
 				const uint64_t tick = gsimrt.acquire().tick;
 
 				if (tick != UINT64_MAX && tick >= at &&
-					gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::input), .arg = held, .gas = gas ? int8_t{127} : int8_t{0}})) {
+					gsimrt.push(race::cmd{.kind = std::to_underlying(race::ckind::input), .arg = held, .steer = steer, .gas = gas ? int8_t{127} : int8_t{0}})) {
 					at = held != 0 ? tick + 60 : UINT64_MAX;
 					held = 0;
 				}

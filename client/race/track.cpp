@@ -3,6 +3,7 @@
 #include <simdjson.h>
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -174,5 +175,16 @@ void race::trflat(track& t) noexcept {
 	t.finish = {tpoint{0.0f, 1.0f, 1500.0f}};
 	t.spawn = tpose{0.0f, 0.6f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 	t.fall = 50.0f;
+	trhash(t);
+}
+
+void race::trwall(track& t) noexcept {
+	trflat(t);
+	t.name = "wall";
+	t.finish.clear();
+	t.box.resize(1);
+	t.box.append_range(std::views::iota(1u, 88u) | std::views::transform([](uint32_t i) static noexcept {
+		return tbox{2, 6.25f - 0.03f * static_cast<float>(i & 1), 2.0f, 50.0f + 20.0f * static_cast<float>(i), 0.0f, 0.0f, 0.0f, 1.0f, 0.25f, 2.0f, 10.0f};
+	}));
 	trhash(t);
 }

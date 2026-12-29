@@ -2,9 +2,11 @@
 #include <client/race/track.hpp>
 #include <sim/rewind.hpp>
 #include <box3d/box3d.h>
+#include <glm/vec3.hpp>
 #include <array>
 #include <cstdint>
 #include <inplace_vector>
+#include <vector>
 
 namespace race {
 
@@ -25,6 +27,12 @@ namespace race {
 	inline constexpr float WB = AZF - AZR;
 	inline constexpr float RGRIP = 1.1f;
 	inline constexpr float CDRAG = 0.002f;
+
+	inline constexpr float WFRIC = 0.1f; // cant get this to feel quite right idk
+	inline constexpr float HARD = 40.0f;
+	inline constexpr float GOUT = 0.15f;
+	inline constexpr float GDEEP = 0.2f;
+	inline constexpr float GTOL = 0.02f;
 
 	inline constexpr uint32_t NHIST = 1u << 17;
 	inline constexpr uint32_t RPEN = 240u;
@@ -186,6 +194,7 @@ struct racesim {
 	void car() noexcept;
 	void look() noexcept;
 	void scrub() noexcept;
+	bool keep(uint32_t i, const glm::vec3& p, const glm::vec3& n) const noexcept;
 
 	b3WorldId world{};
 	b3BodyId body{};
@@ -196,6 +205,10 @@ struct racesim {
 	race::trec live{};
 	race::ledger led{};
 	race::view vw{};
+	std::vector<race::tbox> box;
+	std::vector<uint32_t> nfirst, nbox;
+	std::vector<uint32_t> sbox;
+	bool plain = false;
 	std::array<race::trec, race::NHIST> hist{};
 	uint32_t badrest = 0;
 };

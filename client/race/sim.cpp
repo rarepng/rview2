@@ -8,9 +8,12 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <numeric>
 #include <ranges>
+#include <vector>
 
 namespace {
 
@@ -44,6 +47,76 @@ namespace {
 		});
 	}
 
+	bool presolve(b3ShapeId a, b3ShapeId b, b3Pos point, b3Vec3 normal, void* ctx) noexcept {
+		const racesim& s = *static_cast<const racesim*>(ctx);
+		const uint32_t i = std::min(s.sbox[static_cast<uint32_t>(a.index1)], s.sbox[static_cast<uint32_t>(b.index1)]);
+		const glm::vec3 p(static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z));
+		const glm::vec3 n(normal.x, normal.y, normal.z);
+		return s.keep(i, p, glm::dot(n, glm::vec3(s.live.px, s.live.py, s.live.pz) - p) < 0.0f ? -n : n);
+	}
+
+	void nsweep(racesim& s) noexcept {
+		constexpr float GROW = 0.2f;
+
+		struct aabb {
+			glm::vec3 lo, hi;
+			uint32_t i;
+		};
+
+		std::vector<aabb> bb;
+		bb.reserve(s.box.size());
+
+		for (const auto [i, b] : std::views::enumerate(s.box)) {
+			const glm::mat3 m = glm::mat3_cast(glm::quat(b.qw, b.qx, b.qy, b.qz));
+			const glm::vec3 c(b.x, b.y, b.z);
+			const glm::vec3 e = glm::abs(m[0]) * b.hx + glm::abs(m[1]) * b.hy + glm::abs(m[2]) * b.hz + GROW;
+			bb.push_back({c - e, c + e, static_cast<uint32_t>(i)});
+		}
+
+		std::ranges::sort(bb, {}, [](const aabb& a) static noexcept { return a.lo.x; });
+
+		auto sweep = [&bb](auto f) noexcept {
+			for (auto a = bb.begin(); a != bb.end(); ++a) {
+				for (auto b = a + 1; b != bb.end() && b->lo.x <= a->hi.x; ++b) {
+					if (a->lo.y <= b->hi.y && b->lo.y <= a->hi.y && a->lo.z <= b->hi.z && b->lo.z <= a->hi.z)
+						f(a->i, b->i);
+				}
+			}
+		};
+
+		s.nfirst.assign(s.box.size() + 2, 0);
+
+		sweep([&s](uint32_t a, uint32_t b) noexcept {
+			++s.nfirst[a + 2];
+			++s.nfirst[b + 2];
+		});
+
+		std::inclusive_scan(s.nfirst.begin(), s.nfirst.end(), s.nfirst.begin());
+		s.nbox.resize(s.nfirst.back());
+
+		sweep([&s](uint32_t a, uint32_t b) noexcept {
+			s.nbox[s.nfirst[a + 1]++] = b;
+			s.nbox[s.nfirst[b + 1]++] = a;
+		});
+
+		s.nfirst.pop_back();
+	}
+
+	bool hhit(const racesim& s) noexcept {
+		const glm::vec3 v(s.live.vx, s.live.vy, s.live.vz);
+		const float l = glm::length(v);
+
+		if (!(l > race::HARD))
+			return false;
+
+		b3QueryFilter road = b3DefaultQueryFilter();
+		road.maskBits = 1;
+
+		const glm::vec3 d = v * ((l * race::DT + 3.0f) / l);
+		const b3RayResult r = b3World_CastRayClosest(s.world, b3Pos{s.live.px, s.live.py, s.live.pz}, b3Vec3{d.x, d.y, d.z}, road);
+		return r.hit && -glm::dot(v, glm::vec3(r.normal.x, r.normal.y, r.normal.z)) > race::HARD;
+	}
+
 }
 
 bool racesim::init(const race::track& t, const race::tuning& tun) noexcept {
@@ -62,26 +135,44 @@ bool racesim::init(const race::track& t, const race::tuning& tun) noexcept {
 	if (!b3World_IsValid(world))
 		return bad("the world is invalid");
 
+	b3World_SetPreSolveCallback(world, presolve, this);
+	box = t.box;
+	nsweep(*this);
+	sbox.clear();
+
+	auto own = [this](b3ShapeId id, uint32_t i) noexcept {
+		const auto k = static_cast<uint32_t>(id.index1);
+
+		if (k >= sbox.size())
+			sbox.resize(k + 1uz, ~0u);
+
+		sbox[k] = i;
+	};
+
 	b3BodyDef bd = b3DefaultBodyDef();
 	b3ShapeDef sd = b3DefaultShapeDef();
 	sd.filter.categoryBits = 1;
-	sd.baseMaterial.friction = 0.6f;
+	sd.baseMaterial.friction = plain ? 0.6f : race::WFRIC;
 
-	for (const race::tbox& b : t.box) {
+	for (const auto [i, b] : std::views::enumerate(box)) {
 		bd.position = b3Pos{b.x, b.y, b.z};
 		bd.rotation = b3Quat{{b.qx, b.qy, b.qz}, b.qw};
 		sd.baseMaterial.userMaterialId = b.model;
 
 		const b3BodyId id = b3CreateBody(world, &bd);
 		const b3BoxHull hull = b3MakeBoxHull(b.hx, b.hy, b.hz);
+		const b3ShapeId shape = b3Body_IsValid(id) ? b3CreateHullShape(id, &sd, &hull.base) : b3_nullShapeId;
 
-		if (!b3Body_IsValid(id) || !b3Shape_IsValid(b3CreateHullShape(id, &sd, &hull.base)))
+		if (!b3Shape_IsValid(shape))
 			return bad("a box of the track is invalid");
+
+		own(shape, static_cast<uint32_t>(i));
 	}
 
 	bd = b3DefaultBodyDef();
 	bd.type = b3_dynamicBody;
 	bd.enableSleep = false;
+	bd.enableContactRecycling &= plain;
 	body = b3CreateBody(world, &bd);
 
 	if (!b3Body_IsValid(body))
@@ -109,13 +200,16 @@ bool racesim::init(const race::track& t, const race::tuning& tun) noexcept {
 
 	sd = b3DefaultShapeDef();
 	sd.filter.categoryBits = 2;
-	sd.baseMaterial.friction = 0.05f;
+	sd.baseMaterial.friction = plain ? 0.05f : race::WFRIC;
+	sd.enablePreSolveEvents = !plain;
 
 	const b3ShapeId shape = b3CreateHullShape(body, &sd, hull);
 	b3DestroyHull(hull);
 
 	if (!b3Shape_IsValid(shape))
 		return bad("the car's shape is invalid");
+
+	own(shape, ~0u);
 
 	b3Body_SetMassData(body,
 					   b3MassData{
@@ -185,6 +279,7 @@ void racesim::tick(const cmd* c, uint32_t n, uint64_t) noexcept {
 
 			{
 				ZoneScopedN("racestep");
+				b3World_EnableContinuous(world, plain || hhit(*this));
 				b3World_Step(world, race::DT, race::SUBSTEPS);
 			}
 
@@ -389,4 +484,35 @@ void racesim::look() noexcept {
 	}
 
 	vw.ahead = a.hit ? static_cast<uint32_t>(a.userMaterialId) : 0;
+}
+
+bool racesim::keep(uint32_t i, const glm::vec3& p, const glm::vec3& n) const noexcept {
+	const race::tbox& b = box[i];
+	const glm::quat q(b.qw, b.qx, b.qy, b.qz);
+	const glm::quat r = glm::conjugate(q);
+	const glm::vec3 c(b.x, b.y, b.z);
+	const glm::vec3 h(b.hx, b.hy, b.hz);
+	const glm::vec3 m = glm::max(h - race::GDEEP, 0.0f);
+	const glm::vec3 pl = glm::clamp(r * (p - c), -m, m);
+	const glm::vec3 nl = r * n;
+
+	for (int a = 0; a < 3; ++a) {
+		if (std::abs(nl[a]) < 0.1f)
+			continue;
+
+		glm::vec3 t = pl;
+		t[a] = std::copysign(h[a] + race::GOUT, nl[a]);
+		t = c + q * t;
+
+		const bool covered = std::ranges::any_of(nbox.begin() + nfirst[i], nbox.begin() + nfirst[i + 1], [&](uint32_t j) noexcept {
+			const race::tbox& o = box[j];
+			const glm::vec3 d = glm::abs(glm::conjugate(glm::quat(o.qw, o.qx, o.qy, o.qz)) * (t - glm::vec3(o.x, o.y, o.z)));
+			return d.x <= o.hx - race::GTOL && d.y <= o.hy - race::GTOL && d.z <= o.hz - race::GTOL;
+		});
+
+		if (covered)
+			return false;
+	}
+
+	return true;
 }

@@ -76,6 +76,7 @@ namespace race {
 
 	bool trload(const char* path, track& t) noexcept;
 	void trflat(track& t) noexcept;
+	void trwall(track& t) noexcept;
 	void trhash(track& t) noexcept;
 	void trdrop(track& t, std::span<const uint32_t> models, std::span<const rpiece> pieces) noexcept;
 
