@@ -451,11 +451,13 @@ struct park_driver {
 };
 
 // high: short work a frame is waiting for. low: anything that can run long (file io, parsing, uploads, baking).
-enum struct jprio { high, low };
+enum struct jprio { high, low, load };
 
 struct threadpool : park_driver {
 	inline static constexpr uint32_t HPQCAP = 1024;
 	inline static constexpr uint32_t LPQCAP = 4096;
+	inline static constexpr uint32_t LDQCAP = 4096;
+	inline static constexpr int MLOADS = 4;
 	inline static constexpr uint32_t WSPINS = 0;
 	inline static constexpr uint32_t HWORKERS = 2;
 
@@ -505,7 +507,7 @@ struct threadpool : park_driver {
 				w.join();
 		}
 
-		while (hexec(true)) {}
+		while (hexec(true) || lexec()) {}
 	}
 
 	~threadpool() {
@@ -521,7 +523,7 @@ struct threadpool : park_driver {
 			return;
 		}
 
-		gm.jenq(priority == jprio::low);
+		gm.jenq(priority != jprio::high);
 
 		bool full = false;
 		auto push_into = [&]<size_t N>(lfmpmc<job, N>& q) noexcept {
@@ -534,8 +536,10 @@ struct threadpool : park_driver {
 
 		if (priority == jprio::high)
 			push_into(hpqueue);
-		else
+		else if (priority == jprio::low)
 			push_into(lpqueue);
+		else
+			push_into(ldqueue);
 
 		if (full) [[unlikely]]
 			nfull.fetch_add(1, relaxed);
@@ -551,7 +555,7 @@ struct threadpool : park_driver {
 		}
 
 		if (stopped.load(seq_cst)) [[unlikely]] {
-			while (hexec(true)) {}
+			while (hexec(true) || lexec()) {}
 		}
 	}
 
@@ -559,23 +563,53 @@ struct threadpool : park_driver {
 		return tlow || !running.load(std::memory_order::acquire);
 	}
 
-	bool hexec(bool lowok = true) noexcept {
-		auto run = [&](job& cjob, bool is_low) noexcept {
-			scope_exit _{[plow = std::exchange(tlow, is_low)] noexcept { tlow = plow; }};
-			scope_exit _{[mt = gm.jbegin(), is_low] noexcept { gm.jend(mt, is_low); }};
-			cjob.rdispose();
-			return true;
-		};
+	void jrun(job& cjob, bool is_low) noexcept {
+		scope_exit _{[plow = std::exchange(tlow, is_low)] noexcept { tlow = plow; }};
+		scope_exit _{[mt = gm.jbegin(), is_low] noexcept { gm.jend(mt, is_low); }};
+		cjob.rdispose();
+	}
 
-		if (job cjob; hpqueue.pop(cjob))
-			return run(cjob, false);
+	bool hexec(bool lowok = true) noexcept {
+		if (job cjob; hpqueue.pop(cjob)) {
+			jrun(cjob, false);
+			return true;
+		}
 
 		if (lowok) {
-			if (job cjob; lpqueue.pop(cjob))
-				return run(cjob, true);
+			if (job cjob; lpqueue.pop(cjob)) {
+				jrun(cjob, true);
+				return true;
+			}
 		}
 
 		return false;
+	}
+
+	bool lexec() noexcept {
+		using enum std::memory_order;
+
+		for (;;) {
+			int n = nload.load(seq_cst);
+
+			do {
+				if (n >= MLOADS)
+					return false;
+			} while (!nload.compare_exchange_weak(n, n + 1, seq_cst));
+
+			job cjob;
+			const bool got = ldqueue.pop(cjob);
+
+			if (got)
+				jrun(cjob, true);
+
+			nload.fetch_sub(1, seq_cst);
+
+			if (got)
+				return true;
+
+			if (ldqueue.eqpos.load(seq_cst) == ldqueue.dqpos.load(seq_cst))
+				return false;
+		}
 	}
 
 	void wjobs(std::atomic<int>& pcount) noexcept {
@@ -595,7 +629,7 @@ struct threadpool : park_driver {
 		};
 
 		gm.jsample(depth(hpqueue),
-				   depth(lpqueue),
+				   depth(lpqueue) + depth(ldqueue),
 				   static_cast<uint32_t>(nidle.load(relaxed)),
 				   static_cast<uint32_t>(hnidle.load(relaxed)),
 				   nfull.load(relaxed));
@@ -632,10 +666,10 @@ struct threadpool : park_driver {
 
 	void drain_zone(bool lowok) noexcept {
 		ZoneScopedN("jobexec");
-		while (hexec(lowok)) {}
+		while (hexec(lowok) || (lowok && lexec())) {}
 	}
 	bool drain_one(bool lowok) noexcept {
-		return hexec(lowok);
+		return hexec(lowok) || (lowok && lexec());
 	}
 	void wait_on(auto& sem, bool lowok) noexcept {
 		const uint64_t mt = mnow();
@@ -645,6 +679,7 @@ struct threadpool : park_driver {
 
 	lfmpmc<job, HPQCAP> hpqueue;
 	lfmpmc<job, LPQCAP> lpqueue;
+	lfmpmc<job, LDQCAP> ldqueue;
 
 	alignas(cacheline) std::atomic<int> hnidle{0};
 	std::counting_semaphore<std::numeric_limits<std::ptrdiff_t>::max()> hjavail{0};
@@ -656,6 +691,8 @@ struct threadpool : park_driver {
 	std::atomic<bool> stopped{false};
 
 	alignas(cacheline) std::atomic<uint64_t> nfull{0};
+
+	alignas(cacheline) std::atomic<int> nload{0};
 
 	alignas(cacheline) std::inplace_vector<std::thread, MWTHREADS> workers;
 	inline static thread_local bool tlow = false;

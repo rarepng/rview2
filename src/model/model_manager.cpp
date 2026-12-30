@@ -110,18 +110,32 @@ namespace model_manager {
 
 		fastgltf::Asset& asset = assetResult.get();
 
-		staging.textures.reserve(asset.images.size());
+		staging.textures.resize(asset.images.size());
 
-		for (size_t i = 0; i < asset.images.size(); ++i) {
-			if (!gjobs.isrun()) {
-				SDL_free(fileData);
-				return staging;
-			}
+		for (auto i = 0uz; i < asset.images.size(); ++i) {
+			staging.textures[i].imageIndex = i;
+			staging.textures[i].name = std::string(asset.images[i].name);
+		}
 
+		struct dctx {
+			StagingModelData& staging;
+			fastgltf::Asset& asset;
+			uint32_t dropID;
+			std::atomic<int> pending;
+		};
+
+		dctx pics{staging, asset, dropID, static_cast<int>(asset.images.size())};
+
+		auto dpic = [pc = &pics](size_t i) noexcept {
+			ZoneScopedN("decodepic");
+			sjguard _{pc->pending};
+
+			if (!gjobs.isrun() || (pc->dropID != 0xFFFFFFFF && gctokens[pc->dropID].load(std::memory_order_relaxed)))
+				return;
+
+			auto& asset = pc->asset;
 			auto& img_asset = asset.images[i];
-			StagingTexture st{};
-			st.imageIndex = i;
-			st.name = std::string(img_asset.name);
+			auto& st = pc->staging.textures[i];
 
 			int w, h, c;
 			stbi_uc* pixels = nullptr;
@@ -148,15 +162,21 @@ namespace model_manager {
 			if (pixels) {
 				st.width = w;
 				st.height = h;
-				size_t byteSize = w * h * 4;
-				st.pixels.resize(byteSize);
-				std::memcpy(st.pixels.data(), pixels, byteSize);
+				st.pixels.assign(pixels, pixels + static_cast<size_t>(w) * h * 4);
 				stbi_image_free(pixels);
 			} else {
 				std::cerr << "stbi_load failed to decode: " << st.name << "\n";
 			}
+		};
 
-			staging.textures.push_back(std::move(st));
+		for (auto i = 0uz; i < asset.images.size(); ++i)
+			gjobs.enqueue([dpic, i]() noexcept { dpic(i); }, jprio::low);
+
+		gjobs.wjobs(pics.pending);
+
+		if (!gjobs.isrun()) {
+			SDL_free(fileData);
+			return staging;
 		}
 
 		staging.materials.reserve(asset.materials.size());
@@ -590,9 +610,12 @@ namespace model_manager {
 							if (baked->duration <= 0.0f || baked->frameCount == 0)
 								baked->frameCount = 1;
 
-							baked->globalTransforms.resize(baked->frameCount * baked->nodeCount, glm::mat4(1.0f));
 							baked->finalJointDQs.resize(baked->frameCount * baked->jointCount, DualQuatScale());
-							baked->localTracks.resize(baked->frameCount * baked->nodeCount);
+
+							if (baked->retainCpuData) {
+								baked->globalTransforms.resize(baked->frameCount * baked->nodeCount, glm::mat4(1.0f));
+								baked->localTracks.resize(baked->frameCount * baked->nodeCount);
+							}
 
 							auto* restPoseTracks = new std::vector<LocalTRS>(baked->nodeCount);
 
@@ -650,6 +673,7 @@ namespace model_manager {
 											std::vector<glm::mat4> globalTransforms(bakedref.nodeCount);
 											std::vector<glm::mat4> finalJointMatrices(bakedref.jointCount);
 											std::vector<uint8_t> dirtyNodes(bakedref.nodeCount, 0);
+											std::vector<LocalTRS> ltracks(bakedref.nodeCount);
 
 											uint32_t startF = b * pSubCtx->framesPerBatch;
 											uint32_t endF = std::min(startF + pSubCtx->framesPerBatch, bakedref.frameCount);
@@ -664,9 +688,7 @@ namespace model_manager {
 
 												float t = static_cast<float>(f) / sampleRate;
 
-												std::memcpy(&bakedref.localTracks[f * bakedref.nodeCount],
-															restPoseTracks.data(),
-															bakedref.nodeCount * sizeof(LocalTRS));
+												std::memcpy(ltracks.data(), restPoseTracks.data(), bakedref.nodeCount * sizeof(LocalTRS));
 												std::memcpy(
 													localTransforms.data(), skel.localTransforms.get(), bakedref.nodeCount * sizeof(glm::mat4));
 												std::fill(dirtyNodes.begin(), dirtyNodes.end(), 0);
@@ -680,7 +702,7 @@ namespace model_manager {
 													int32_t topoIdx = skel.gltfToTopoMap[chan.targetNode];
 
 													if (topoIdx >= 0 && topoIdx < static_cast<int32_t>(bakedref.nodeCount)) {
-														LocalTRS& trs = bakedref.localTracks[(f * bakedref.nodeCount) + topoIdx];
+														LocalTRS& trs = ltracks[topoIdx];
 
 														if (chan.path == AnimPathType::Rotation)
 															trs.R = chan.sample_quat(t);
@@ -695,7 +717,7 @@ namespace model_manager {
 
 												for (uint32_t n = 0; n < bakedref.nodeCount; ++n) {
 													if (dirtyNodes[n]) {
-														const LocalTRS& trs = bakedref.localTracks[(f * bakedref.nodeCount) + n];
+														const LocalTRS& trs = ltracks[n];
 														localTransforms[n] = glm::translate(glm::mat4(1.0f), trs.T) * glm::mat4_cast(trs.R) *
 																			 glm::scale(glm::mat4(1.0f), trs.S);
 													}
@@ -716,11 +738,17 @@ namespace model_manager {
 													finalJointMatrices[j] = globalTransforms[nodeIdx] * skel.inverseBindMatrices[j];
 												}
 
-												uint32_t globalOffset = f * bakedref.nodeCount;
 												uint32_t jointOffset = f * bakedref.jointCount;
-												std::memcpy(&bakedref.globalTransforms[globalOffset],
-															globalTransforms.data(),
-															bakedref.nodeCount * sizeof(glm::mat4));
+
+												if (bakedref.retainCpuData) {
+													uint32_t globalOffset = f * bakedref.nodeCount;
+													std::memcpy(&bakedref.localTracks[globalOffset],
+																ltracks.data(),
+																bakedref.nodeCount * sizeof(LocalTRS));
+													std::memcpy(&bakedref.globalTransforms[globalOffset],
+																globalTransforms.data(),
+																bakedref.nodeCount * sizeof(glm::mat4));
+												}
 
 												for (uint32_t j = 0; j < bakedref.jointCount; ++j) {
 													bakedref.finalJointDQs[jointOffset + j] = Mat4ToDualQuatScale(finalJointMatrices[j]);
@@ -834,6 +862,7 @@ namespace model_manager {
 				continue;
 
 			texdata tex = rview::rvk::tex::utex(transferCtx, st.pixels.data(), st.width, st.height, st.format);
+			std::vector<uint8_t>{}.swap(st.pixels);
 			if (mvkobjs.transferQidx != mvkobjs.graphicsQidx) {
 				staging.imagesToAcquire.push_back(tex.img);
 			}
@@ -921,6 +950,7 @@ namespace model_manager {
 					size_t alignedSize = (byteSize + 255) & ~255;
 
 					transferCtx.ubytes(modelVbo.buffer, currentBufferOffset, prim.vertexBytes[slot].data(), byteSize);
+					std::vector<uint8_t>{}.swap(prim.vertexBytes[slot]);
 					uint32_t bIdx = rview::core::globalBufferCounter.fetch_add(1, std::memory_order_relaxed);
 
 					bufferInfos.push_back({modelVbo.buffer, currentBufferOffset, byteSize});
@@ -951,11 +981,13 @@ namespace model_manager {
 					size_t oldSize = localRawIndices.size();
 					localRawIndices.resize(oldSize + paddedSize, 0);
 					std::memcpy(localRawIndices.data() + oldSize, prim.indexBytes.data(), rawSize);
+					std::vector<uint8_t>{}.swap(prim.indexBytes);
 				}
 
 				if (!prim.morphBytes.empty()) {
 					prim.meta.morphDeltaIdx = static_cast<uint32_t>(localMorphBytes.size());
 					localMorphBytes.insert(localMorphBytes.end(), prim.morphBytes.begin(), prim.morphBytes.end());
+					std::vector<uint8_t>{}.swap(prim.morphBytes);
 				} else {
 					prim.meta.morphDeltaIdx = 0xFFFFFFFF;
 				}
@@ -985,7 +1017,7 @@ namespace model_manager {
 				animBindlessIndices.push_back(pool.bakedBindlessID);
 
 				if (!pool.retainCpuData)
-					PurgePoolCPUDataAsync(pool);
+					std::vector<DualQuatScale>{}.swap(pool.finalJointDQs);
 			}
 		}
 
