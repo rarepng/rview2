@@ -15,12 +15,17 @@ namespace ubo {
 
 			VmaAllocationCreateInfo vmaallocinfo{};
 			vmaallocinfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+			vmaallocinfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+
+			VmaAllocationInfo ainfo{};
 
 			if (vmaCreateBuffer(
-					mvkobjs.alloc, &binfo, &vmaallocinfo, &rview::core::globalCameraUBO[i].buffer, &rview::core::globalCameraUBO[i].alloc, nullptr) !=
+					mvkobjs.alloc, &binfo, &vmaallocinfo, &rview::core::globalCameraUBO[i].buffer, &rview::core::globalCameraUBO[i].alloc, &ainfo) !=
 				VK_SUCCESS) {
 				return false;
 			}
+
+			rview::core::globalCameraUBO[i].mapped_data = ainfo.pMappedData;
 
 			VkDescriptorBufferInfo uinfo{rview::core::globalCameraUBO[i].buffer, 0, cameraUBOSize};
 

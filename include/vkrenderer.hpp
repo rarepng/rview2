@@ -130,10 +130,8 @@ namespace vkrenderer {
 	bool ges();
 	bool ibelts(rdev& mvkobjs);
 	bool initglobalmats(rdev& mvkobjs);
-	bool initglobalinstances(rdev& mvkobjs);
-	bool initglobalindirect(rdev& mvkobjs);
 	bool initglobalidrectUNINDEXED(rdev& mvkobjs);
-	void uinstances(rdev& mvkobjs, uint32_t read_frame);
+	uint32_t uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_frame);
 	bool create_obs_target(rvkbucket& mvkobjs);
 	bool init_obs_bridge(void* shared_handle, uint32_t width, uint32_t height, const uint8_t* device_luid);
 	// void cleanup_obs_bridge();
@@ -179,6 +177,7 @@ namespace vkrenderer {
 	inline std::vector<DropSession> g_activeDrops;
 	inline bool g_openDropModal = false;
 	inline std::vector<model_manager::StagingModelData> g_commit_queue;
+	inline std::vector<uint8_t> skinned;
 
 	void spawnall(rdev& mvkobjs, VkCommandBuffer c);
 	void cancelall();

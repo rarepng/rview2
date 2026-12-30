@@ -2,6 +2,7 @@
 #define VMA_IMPLEMENTATION
 #include <backends/imgui_impl_sdl3.h>
 #include <core/rvk.hpp>
+#include <bit>
 #include <cstdint>
 #include <vkrenderer.hpp>
 #include <imgui.h>
@@ -420,13 +421,7 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 	if (!ubo::init_global(mvkobjs))
 		return false;
 
-	if (!initglobalinstances(mvkobjs))
-		return false;
-
 	if (!imorphs(mvkobjs))
-		return false;
-
-	if (!initglobalindirect(mvkobjs))
 		return false;
 
 	if (!initglobalidrectUNINDEXED(mvkobjs))
@@ -530,102 +525,6 @@ bool vkrenderer::initglobalmats(rdev& mvkobjs) {
 	vkUpdateDescriptorSets(mvkobjs.vkdevice.device, 1, &write, 0, nullptr);
 	return true;
 }
-bool vkrenderer::initglobalinstances(rdev& mvkobjs) {
-	rview::core::frameInstances.reserve(SceneData::MAX_ENTITIES);
-
-	for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
-		VkBufferCreateInfo ibinfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-		ibinfo.size = sizeof(GPUInstanceData) * SceneData::MAX_ENTITIES;
-		ibinfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-
-		VmaAllocationCreateInfo ivmaallocinfo{};
-		ivmaallocinfo.usage = VMA_MEMORY_USAGE_GPU_ONLY; // VMA_MEMORY_USAGE_CPU_TO_GPU
-		// ivmaallocinfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-		if (vmaCreateBuffer(mvkobjs.alloc,
-							&ibinfo,
-							&ivmaallocinfo,
-							&rview::core::globalInstanceBuffers[i].buffer,
-							&rview::core::globalInstanceBuffers[i].alloc,
-							nullptr) != VK_SUCCESS) {
-			return false;
-		}
-
-		VkDescriptorBufferInfo issboInfo{rview::core::globalInstanceBuffers[i].buffer, 0, VK_WHOLE_SIZE};
-		VkWriteDescriptorSet iwrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-		iwrite.dstSet = rview::core::globalBindlessSet;
-		iwrite.dstBinding = 7;
-		iwrite.dstArrayElement = i;
-		iwrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-		iwrite.descriptorCount = 1;
-		iwrite.pBufferInfo = &issboInfo;
-
-		vkUpdateDescriptorSets(mvkobjs.vkdevice.device, 1, &iwrite, 0, nullptr);
-
-		VkBufferCreateInfo stateInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-		stateInfo.size = sizeof(GPUEntityState) * SceneData::MAX_ENTITIES;
-		stateInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-
-		VmaAllocationCreateInfo stateAllocInfo{};
-		stateAllocInfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-		stateAllocInfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-		if (vmaCreateBuffer(mvkobjs.alloc,
-							&stateInfo,
-							&stateAllocInfo,
-							&rview::core::globalEntityStateBuffers[i].buffer,
-							&rview::core::globalEntityStateBuffers[i].alloc,
-							nullptr) != VK_SUCCESS) {
-			return false;
-		}
-
-		VkDescriptorBufferInfo stateSboInfo{rview::core::globalEntityStateBuffers[i].buffer, 0, VK_WHOLE_SIZE};
-		VkWriteDescriptorSet stateWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-		stateWrite.dstSet = rview::core::globalBindlessSet;
-		stateWrite.dstBinding = 20;
-		stateWrite.dstArrayElement = i;
-		stateWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-		stateWrite.descriptorCount = 1;
-		stateWrite.pBufferInfo = &stateSboInfo;
-
-		vkUpdateDescriptorSets(mvkobjs.vkdevice.device, 1, &stateWrite, 0, nullptr);
-	}
-
-	return true;
-}
-bool vkrenderer::initglobalindirect(rdev& mvkobjs) {
-	for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
-		VkBufferCreateInfo ibinfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-		ibinfo.size = sizeof(VkDrawIndexedIndirectCommand) * SceneData::MAX_ENTITIES;
-		ibinfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-
-		VmaAllocationCreateInfo ivmaallocinfo{};
-		ivmaallocinfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-		ivmaallocinfo.flags = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE; // VMA_MEMORY_USAGE_GPU_ONLY?
-
-		if (vmaCreateBuffer(mvkobjs.alloc,
-							&ibinfo,
-							&ivmaallocinfo,
-							&rview::core::globalIndirectBuffers[i].buffer,
-							&rview::core::globalIndirectBuffers[i].alloc,
-							nullptr) != VK_SUCCESS) {
-			return false;
-		}
-
-		VkDescriptorBufferInfo issboInfo{rview::core::globalIndirectBuffers[i].buffer, 0, VK_WHOLE_SIZE};
-		VkWriteDescriptorSet iwrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-		iwrite.dstSet = rview::core::globalBindlessSet;
-		iwrite.dstBinding = 8;
-		iwrite.dstArrayElement = i;
-		iwrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-		iwrite.descriptorCount = 1;
-		iwrite.pBufferInfo = &issboInfo;
-
-		vkUpdateDescriptorSets(mvkobjs.vkdevice.device, 1, &iwrite, 0, nullptr);
-	}
-
-	return true;
-}
 bool vkrenderer::initglobalidrectUNINDEXED(rdev& mvkobjs) {
 	uint32_t maxDrawCommands = rview::core::platform::is_android ? 10000 : 100000;
 
@@ -669,75 +568,97 @@ bool vkrenderer::initglobalidrectUNINDEXED(rdev& mvkobjs) {
 
 	return true;
 }
-void vkrenderer::uinstances(rdev& mvkobjs, uint32_t read_frame) {
-	uint32_t active_instances = g_scene.entity_count.load(std::memory_order_relaxed);
+static bool ginstances(VmaAllocator alloc, VkDevice dev, uint32_t f, uint32_t count) {
+	const VkDeviceSize cap = std::max(1024u, std::bit_ceil(count));
+	GpuBuffer& insts = rview::core::globalInstanceBuffers[f];
+	GpuBuffer& states = rview::core::globalEntityStateBuffers[f];
 
-	if (active_instances == 0)
-		return;
+	vmaDestroyBuffer(alloc, insts.buffer, insts.alloc);
+	vmaDestroyBuffer(alloc, states.buffer, states.alloc);
+	insts = {};
+	states = {};
 
-	uint32_t safe_instances = std::min(active_instances, 65535U);
+	if (!vkvbo::init(alloc, insts, cap * sizeof(GPUInstanceData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
+		!vkvbo::minit(alloc, states, cap * sizeof(GPUEntityState), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
+		return false;
 
-	uint32_t max_model_id = static_cast<uint32_t>(g_assets.models.size());
-	static std::vector<uint8_t> model_skin_cache;
-	model_skin_cache.assign(max_model_id, 0);
+	const VkDescriptorBufferInfo infos[] = {{insts.buffer, 0, VK_WHOLE_SIZE}, {states.buffer, 0, VK_WHOLE_SIZE}};
+	const auto bwrite = [f](uint32_t binding, const VkDescriptorBufferInfo& info) {
+		VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+		w.dstSet = rview::core::globalBindlessSet;
+		w.dstBinding = binding;
+		w.dstArrayElement = f;
+		w.descriptorCount = 1;
+		w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		w.pBufferInfo = &info;
+		return w;
+	};
+	const VkWriteDescriptorSet writes[] = {bwrite(7, infos[0]), bwrite(20, infos[1])};
 
-	for (const auto& [id, cpuModel] : model_manager::g_cpuModels) {
-		if (id < max_model_id)
-			model_skin_cache[id] = cpuModel.isSkinned;
-	}
+	vkUpdateDescriptorSets(dev, 2, writes, 0, nullptr);
+
+	return true;
+}
+
+uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_frame) {
+	const uint32_t f = rview::core::currentFrame;
+	const uint32_t active_instances = g_scene.entity_count.load(std::memory_order_relaxed);
+	const GpuBuffer& states = rview::core::globalEntityStateBuffers[f];
+
+	if (active_instances * sizeof(GPUEntityState) > states.size && !ginstances(alloc, dev, f, active_instances))
+		return 0;
 
 	// void* mappedData;
 	// vmaMapMemory(mvkobjs.alloc, rview::core::globalInstanceBuffers[rview::core::currentFrame].alloc, &mappedData);
 	// GPUInstanceData* gpuInsts = static_cast<GPUInstanceData*>(mappedData);
-	void* mappedData;
-	vmaMapMemory(mvkobjs.alloc, rview::core::globalEntityStateBuffers[rview::core::currentFrame].alloc, &mappedData);
-	GPUEntityState* gpuEntities = static_cast<GPUEntityState*>(mappedData);
-
-	void* weightData;
-	vmaMapMemory(mvkobjs.alloc, g_morphWeightBuffers[rview::core::currentFrame].alloc, &weightData);
-	float* mappedWeights = static_cast<float*>(weightData);
+	GPUEntityState* gpuEntities = static_cast<GPUEntityState*>(states.mapped);
+	uint32_t n = 0;
 
 	// g_scene.tints[0] = 0xFF0000FFu; // dbg
-	for (uint32_t i = 0; i < safe_instances; ++i) {
-		if (!model_manager::g_registry.is_visible[i] || g_scene.modelIDs[i] >= rview::core::g_modelOffset) {
-			gpuEntities[i].modelID = 0xFFFFFFFF;
-			continue;
-		}
+	model_manager::g_registry.eachvis([&](uint32_t i) {
+		const uint32_t id = g_scene.modelIDs[i];
 
-		gpuEntities[i].position = g_scene.worldPositions[i];
-		gpuEntities[i].tint = g_scene.tints[i];
-		gpuEntities[i].rotation = g_scene.rotations[i];
-		gpuEntities[i].scale = glm::vec4(g_scene.scales[i], 1.0f);
-		gpuEntities[i].modelID = g_scene.modelIDs[i];
-		gpuEntities[i].morphWeightOffset = model_manager::g_registry.morph_weight_offsets[i];
+		if (id >= rview::core::g_modelOffset)
+			return;
+
+		GPUEntityState e;
+		e.position = g_scene.worldPositions[i];
+		e.tint = g_scene.tints[i];
+		e.rotation = g_scene.rotations[i];
+		e.scale = glm::vec4(g_scene.scales[i], 1.0f);
+		e.modelID = id;
+		e.morphWeightOffset = model_manager::g_registry.morph_weight_offsets[i];
 
 		uint32_t poolHandle = g_scene.poolHandles[i];
 		const auto* pool = model_manager::g_animPoolRegistry.GetPool(poolHandle);
-		bool hasSkin = (g_scene.modelIDs[i] < max_model_id) ? model_skin_cache[g_scene.modelIDs[i]] : false;
+		bool hasSkin = id < skinned.size() && skinned[id];
 
 		if (!hasSkin) {
-			gpuEntities[i].isSkinned = 0;
-			gpuEntities[i].jointOffset = 0;
+			e.isSkinned = 0;
+			e.jointOffset = 0;
 		} else if ((pool->pipelineFlags & model_manager::ANIM_FLAG_GPU_BAKED) != 0 && pool->bakedBindlessID != 0xFFFFFFFF) {
-			gpuEntities[i].isSkinned = 2 | (pool->bakedBindlessID << 16);
-			gpuEntities[i].jointOffset = pool->currentFrameIndex[read_frame] * pool->jointCount;
+			e.isSkinned = 2 | (pool->bakedBindlessID << 16);
+			e.jointOffset = pool->currentFrameIndex[read_frame] * pool->jointCount;
 		} else {
-			gpuEntities[i].isSkinned = 1;
-			gpuEntities[i].jointOffset = pool->globalJointOffset;
+			e.isSkinned = 1;
+			e.jointOffset = pool->globalJointOffset;
 		}
-	}
+
+		gpuEntities[n++] = e;
+	});
+
+	if (n == 0)
+		return 0;
 
 	size_t total_morph_bytes = model_manager::g_registry.flat_morph_weights.size() * sizeof(float);
 	if (total_morph_bytes > 0) {
-		std::memcpy(mappedWeights, model_manager::g_registry.flat_morph_weights.data(), total_morph_bytes);
+		std::memcpy(g_morphWeightBuffers[f].mapped, model_manager::g_registry.flat_morph_weights.data(), total_morph_bytes);
 	}
 
-	vmaFlushAllocation(
-		mvkobjs.alloc, rview::core::globalEntityStateBuffers[rview::core::currentFrame].alloc, 0, safe_instances * sizeof(GPUEntityState));
-	vmaUnmapMemory(mvkobjs.alloc, rview::core::globalEntityStateBuffers[rview::core::currentFrame].alloc);
+	vmaFlushAllocation(alloc, states.alloc, 0, n * sizeof(GPUEntityState));
+	vmaFlushAllocation(alloc, g_morphWeightBuffers[f].alloc, 0, total_morph_bytes);
 
-	vmaFlushAllocation(mvkobjs.alloc, g_morphWeightBuffers[rview::core::currentFrame].alloc, 0, total_morph_bytes);
-	vmaUnmapMemory(mvkobjs.alloc, g_morphWeightBuffers[rview::core::currentFrame].alloc);
+	return n;
 }
 bool vkrenderer::initvma(rdev& mvkobjs) {
 	VmaAllocatorCreateInfo allocinfo{};
@@ -749,6 +670,7 @@ bool vkrenderer::initvma(rdev& mvkobjs) {
 	vma_functions.vkGetInstanceProcAddr = mvkobjs.inst.fp_vkGetInstanceProcAddr;
 	vma_functions.vkGetDeviceProcAddr = mvkobjs.inst.fp_vkGetDeviceProcAddr;
 	allocinfo.pVulkanFunctions = &vma_functions;
+	allocinfo.preferredLargeHeapBlockSize = 64ull << 20;
 
 	//dbg only require VK_EXT_MEMORY_BUDGET_EXTENSION_NAME
 	// allocinfo.flags = VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
@@ -927,18 +849,8 @@ bool vkrenderer::imorphs(rdev& mvkobjs) {
 	size_t bufferSize = rview::anim::maxmorphs * sizeof(float);
 
 	for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
-		VkBufferCreateInfo binfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-		binfo.size = bufferSize;
-		binfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-
-		VmaAllocationCreateInfo vmaallocinfo{};
-		vmaallocinfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-		vmaallocinfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-		if (vmaCreateBuffer(mvkobjs.alloc, &binfo, &vmaallocinfo, &g_morphWeightBuffers[i].buffer, &g_morphWeightBuffers[i].alloc, nullptr) !=
-			VK_SUCCESS) {
+		if (!vkvbo::minit(mvkobjs.alloc, g_morphWeightBuffers[i], bufferSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
 			return false;
-		}
 
 		VkDescriptorBufferInfo ssboInfo{g_morphWeightBuffers[i].buffer, 0, VK_WHOLE_SIZE};
 		VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -1045,9 +957,6 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 	vmaDestroyBuffer(mvkobjs.alloc, rview::core::g_indirectCountBuffers.buffer, rview::core::g_indirectCountBuffers.alloc);
 
 	for (auto&& x : rview::core::globalInstanceBuffers)
-		vmaDestroyBuffer(mvkobjs.alloc, x.buffer, x.alloc);
-
-	for (auto&& x : rview::core::globalIndirectBuffers)
 		vmaDestroyBuffer(mvkobjs.alloc, x.buffer, x.alloc);
 
 	for (auto&& x : rview::core::globalEntityStateBuffers)
@@ -1462,6 +1371,11 @@ void vkrenderer::commitspawn(rdev& mvkobjs, VkCommandBuffer c, model_manager::St
 	auto it = model_manager::g_cpuModels.find(modelID);
 	if (it != model_manager::g_cpuModels.end()) {
 		it->second.refCount += drop.requested_instances;
+
+		if (modelID >= skinned.size())
+			skinned.resize(modelID + 1);
+
+		skinned[modelID] = it->second.isSkinned;
 
 		if (defaultPool != model_manager::FALLBACK_POOL_HANDLE)
 			rig = it->second.rig.get();
@@ -2057,23 +1971,18 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	gm.stage(mstage::instances);
-	uinstances(mvkobjs, read_frame);
+	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame);
 	gm.stage(mstage::assetsync);
 	sync_assets_to_gpu(c, mvkobjs);
 	gm.stage(mstage::record);
 
 	{
-		void* data;
-		vmaMapMemory(mvkobjs.alloc, rview::core::globalCameraUBO[rview::core::currentFrame].alloc, &data);
-
-		std::byte* dst = static_cast<std::byte*>(data);
+		std::byte* dst = static_cast<std::byte*>(rview::core::globalCameraUBO[rview::core::currentFrame].mapped_data);
 		std::memcpy(dst, persviewproj.data(), 2 * sizeof(glm::mat4));
 		glm::vec4 campos4(rview::core::camwpos, 0.0f);
 		std::memcpy(dst + (2 * sizeof(glm::mat4)), &campos4, sizeof(glm::vec4));
 
 		vmaFlushAllocation(mvkobjs.alloc, rview::core::globalCameraUBO[rview::core::currentFrame].alloc, 0, VK_WHOLE_SIZE);
-
-		vmaUnmapMemory(mvkobjs.alloc, rview::core::globalCameraUBO[rview::core::currentFrame].alloc);
 	}
 
 	const rpic pic = [&] {
@@ -2130,7 +2039,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vkCmdPipelineBarrier2(c, &dep);
 	});
 
-	currentgraph.add_pass([c, countOffset] {
+	currentgraph.add_pass([c, countOffset, ninst] {
 		if constexpr (rdebug::has_tracy) {
 			TracyVkZone(rdebug::tracyCTX, c, "compute/cull");
 		}
@@ -2150,9 +2059,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		fillDep.pBufferMemoryBarriers = &fillBarrier;
 		vkCmdPipelineBarrier2(c, &fillDep);
 
-		uint32_t active_instances = g_scene.entity_count.load(std::memory_order_relaxed);
-
-		if (active_instances == 0)
+		if (ninst == 0)
 			return;
 
 		vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, rview::core::globalcullpline);
@@ -2160,7 +2067,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			c, VK_PIPELINE_BIND_POINT_COMPUTE, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
 
 		vkpushconstants pc{};
-		pc.stride = active_instances;
+		pc.stride = ninst;
 		pc.frameIndex = rview::core::currentFrame;
 		vkCmdPushConstants(c,
 						   rview::core::globalPipelineLayout,
@@ -2169,7 +2076,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 						   sizeof(vkpushconstants),
 						   &pc);
 
-		vkCmdDispatch(c, (active_instances + 63) / 64, 1, 1);
+		vkCmdDispatch(c, (ninst + 63) / 64, 1, 1);
 
 		VkBufferMemoryBarrier2 computeBarriers[3] = {};
 		computeBarriers[0].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;

@@ -888,6 +888,24 @@ namespace model_manager {
 			g_scene.entity_count.fetch_sub(1, std::memory_order_relaxed);
 		}
 
+		template <typename F> [[gnu::always_inline]] inline void eachvis(F&& f) const {
+			const uint32_t n = g_scene.entity_count.load(std::memory_order_relaxed);
+
+			for (uint32_t base = 0; base < n; base += 8) {
+				uint64_t m;
+				std::memcpy(&m, is_visible.data() + base, sizeof(m));
+
+				if (m == 0)
+					continue;
+
+				if (n - base < 8)
+					m &= (1ull << ((n - base) * 8)) - 1;
+
+				for (; m != 0; m &= m - 1)
+					f(base + static_cast<uint32_t>(std::countr_zero(m) >> 3));
+			}
+		}
+
 		inline uint32_t get_dense_index(Entity e) const {
 			return sparse[e.index()];
 		}
@@ -906,12 +924,8 @@ namespace model_manager {
 
 	inline void uattachments() {
 		ZoneScopedN("Update Attachments");
-		uint32_t active_instances = g_scene.entity_count.load(std::memory_order_relaxed);
 
-		for (uint32_t i = 0; i < active_instances; ++i) {
-			if (!g_registry.is_visible[i])
-				continue;
-
+		g_registry.eachvis([](uint32_t i) {
 			uint32_t parent_idx = g_registry.attach_parent_entity[i];
 			int32_t parent_bone = g_registry.attach_parent_bone[i];
 
@@ -947,7 +961,7 @@ namespace model_manager {
 				g_scene.rotations[i] = glm::conjugate(rotation);
 				g_scene.scales[i] = scale;
 			}
-		}
+		});
 	}
 
 

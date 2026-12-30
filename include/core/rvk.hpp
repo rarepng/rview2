@@ -179,6 +179,7 @@ struct GpuBuffer {
 	VkDeviceAddress address = 0;
 	VkDeviceSize size = 0;
 	uint32_t bindless_idx = 0;
+	void* mapped = nullptr;
 };
 
 struct cam {
@@ -284,7 +285,6 @@ namespace rview {
 		inline std::atomic<uint32_t> globalBufferCounter{1};
 		inline GlobalBufferHeap global_buffers{};
 		inline std::array<GpuBuffer, rview::core::MAX_FRAMES_IN_FLIGHT> globalInstanceBuffers{};
-		inline std::array<GpuBuffer, rview::core::MAX_FRAMES_IN_FLIGHT> globalIndirectBuffers{};
 		inline std::array<GpuBuffer, rview::core::MAX_FRAMES_IN_FLIGHT> globalEntityStateBuffers{};
 		inline std::array<RenderGraph, rview::core::MAX_FRAMES_IN_FLIGHT> frameGraphs{};
 		inline GpuBuffer g_rawIndexSSBO{};
@@ -300,7 +300,6 @@ namespace rview {
 		inline GpuBuffer g_indirectCountBuffers;
 		inline std::array<ssbodata, rview::core::MAX_FRAMES_IN_FLIGHT> globalCameraUBO{};
 		inline GlobalMaterialHeap global_materials{};
-		inline std::vector<GPUInstanceData> frameInstances;
 		inline VkPipelineLayout globalPipelineLayout = VK_NULL_HANDLE;
 		inline VkDescriptorSetLayout globalBindlessLayout = VK_NULL_HANDLE;
 		inline VkDescriptorPool globalBindlessPool = VK_NULL_HANDLE;
