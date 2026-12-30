@@ -36,17 +36,14 @@ namespace playout {
 
 		return true;
 	}
-	inline void cleanup_pipelines(rvkbucket& objs) {
+	inline void cleanup_pipelines(rdev& objs) {
 		pline::cleanup(objs, skinnedpline);
 		pline::cleanup(objs, skinnedplineuint);
 		pline::cleanup(objs, rview::core::globalcullpline);
 	}
-	inline bool init_bindless(rvkbucket& objs) {
+	inline bool init_bindless(rdev& objs) {
 		constexpr uint32_t MAX_BINDLESS = 32768;
 
-		for (uint32_t i = 1; i < rview::core::MAX_BINDLESS_BUFFERS; ++i) {
-			rview::core::global_buffers.free_slots.push(i);
-		}
 
 		std::array<VkDescriptorSetLayoutBinding, 21> bindings{};
 
@@ -266,7 +263,7 @@ namespace playout {
 
 		return true;
 	}
-	inline void update_asset_descriptors(rvkbucket& mvkobjs) {
+	inline void update_asset_descriptors(rdev& mvkobjs) {
 		std::vector<VkWriteDescriptorSet> writes;
 		std::array<VkDescriptorBufferInfo, 4> bInfos{};
 
@@ -337,7 +334,6 @@ namespace playout {
 		}
 
 		if (!writes.empty()) {
-			std::lock_guard<std::shared_mutex> lock(*rview::core::mtx2);
 			vkUpdateDescriptorSets(mvkobjs.vkdevice.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 		}
 	}

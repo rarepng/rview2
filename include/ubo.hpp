@@ -3,7 +3,7 @@
 #include <glm/glm.hpp>
 #include <vulkan/vulkan.h>
 namespace ubo {
-	inline bool init_global(rvkbucket& mvkobjs) {
+	inline bool init_global(rdev& mvkobjs) {
 		size_t cameraUBOSize = (2 * sizeof(glm::mat4)) + sizeof(glm::vec4);
 
 		for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -38,7 +38,7 @@ namespace ubo {
 		return true;
 	}
 
-	inline void upload(rvkbucket& mvkobjs, std::vector<ssbodata>& ubodata, std::vector<glm::mat4> mats, const glm::vec3& campos) {
+	inline void upload(rdev& mvkobjs, std::vector<ssbodata>& ubodata, std::vector<glm::mat4> mats, const glm::vec3& campos) {
 		//todo: fix this mess
 		glm::vec4 campos4(campos, 0.0f);
 		void* data;
@@ -49,7 +49,7 @@ namespace ubo {
 		vmaUnmapMemory(mvkobjs.alloc, ubodata[0].alloc);
 	}
 
-	inline void cleanup(rvkbucket& mvkobjs, std::vector<ssbodata>& ubodata) {
+	inline void cleanup(rdev& mvkobjs, std::vector<ssbodata>& ubodata) {
 		for (size_t i{0}; i < ubodata.size(); i++) {
 			vmaDestroyBuffer(mvkobjs.alloc, ubodata[i].buffer, ubodata[i].alloc);
 		}

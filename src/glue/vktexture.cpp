@@ -19,9 +19,10 @@
 //todo: use the proper pools, descriptors, layouts and buffers
 //after fixing the intellisense problems caused by modules..
 namespace rview::rvk::tex {
-	texdata upload_texture_async(AsyncTransferContext& ctx, const uint8_t* pixels, int w, int h) {
+	texdata utex(uctx& ctx, const uint8_t* pixels, int w, int h) {
 		texdata out_tex{};
-		VkDeviceSize imgByteSize = w * h * 4;
+		const VkDeviceSize rbytes = static_cast<VkDeviceSize>(w) * 4;
+		const VkDeviceSize rows = static_cast<VkDeviceSize>(h);
 
 		VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
 		imgInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -36,10 +37,6 @@ namespace rview::rvk::tex {
 		VmaAllocationCreateInfo vmaAllocInfo{.usage = VMA_MEMORY_USAGE_GPU_ONLY};
 		vmaCreateImage(ctx.mvkobjs.alloc, &imgInfo, &vmaAllocInfo, &out_tex.img, &out_tex.alloc, nullptr);
 
-		VkDeviceSize beltOffset = ctx.safe_reserve(imgByteSize);
-		std::memcpy(ctx.belt->mappedData + beltOffset, pixels, imgByteSize);
-		vmaFlushAllocation(ctx.mvkobjs.alloc, ctx.belt->allocation, beltOffset, imgByteSize);
-
 		VkImageMemoryBarrier b1{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
 		b1.srcAccessMask = 0;
 		b1.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -50,10 +47,30 @@ namespace rview::rvk::tex {
 		vkCmdPipelineBarrier(ctx.cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b1);
 
 		VkBufferImageCopy region{};
-		region.bufferOffset = beltOffset;
 		region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-		region.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
-		vkCmdCopyBufferToImage(ctx.cmd, ctx.belt->buffer, out_tex.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+		for (VkDeviceSize y = 0; y < rows;) {
+			const VkDeviceSize left = rows - y;
+			const VkDeviceSize fit = ctx.belt->room() / rbytes;
+			const VkDeviceSize n = fit < left ? fit & ~63ull : left;
+
+			if (n == 0) {
+				ctx.flush_and_reset();
+				continue;
+			}
+
+			const VkDeviceSize bytes = n * rbytes;
+			const VkDeviceSize beltOffset = ctx.belt->reserve(bytes);
+			std::memcpy(ctx.belt->mappedData + beltOffset, pixels + y * rbytes, bytes);
+			vmaFlushAllocation(ctx.mvkobjs.alloc, ctx.belt->allocation, beltOffset, bytes);
+
+			region.bufferOffset = beltOffset;
+			region.imageOffset = {0, static_cast<int32_t>(y), 0};
+			region.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(n), 1};
+			vkCmdCopyBufferToImage(ctx.cmd, ctx.belt->buffer, out_tex.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+			y += n;
+		}
 
 		VkImageMemoryBarrier b2 = b1;
 		b2.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -94,7 +111,7 @@ namespace rview::rvk::tex {
 								 .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
 								 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
 	}
-	BatchResult load_batch(rvkbucket& rdata, std::vector<texdata>& out_textures, fastgltf::Asset& model, TextureErrorCallback on_error) {
+	BatchResult load_batch(rdev& rdata, std::vector<texdata>& out_textures, fastgltf::Asset& model, TextureErrorCallback on_error) {
 		if (model.images.empty())
 			return {0, true};
 
@@ -252,7 +269,7 @@ namespace rview::rvk::tex {
 		return BatchResult{(uint32_t)model.images.size(), all_good};
 	}
 
-	bool update_descriptor_set(rvkbucket& rdata, std::vector<texdata>& textures) {
+	bool update_descriptor_set(rdev& rdata, std::vector<texdata>& textures) {
 
 		if (textures.empty())
 			return true;
@@ -276,15 +293,12 @@ namespace rview::rvk::tex {
 			writes[i].pImageInfo = &infos[i];
 		}
 
-		{
-			std::lock_guard<std::shared_mutex> lock(*rview::core::mtx2);
-			vkUpdateDescriptorSets(rdata.vkdevice.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
-		}
+		{ vkUpdateDescriptorSets(rdata.vkdevice.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr); }
 
 		return true;
 	}
 
-	bool load_env_map(rvkbucket& rdata, texdata& out_env_map) {
+	bool lenv(rvkbucket& rdata, texdata& out_env_map) {
 
 		int w, h, channels;
 		const char* targetPath = "resources/bg.hdr";
@@ -461,7 +475,7 @@ namespace rview::rvk::tex {
 		return true;
 	}
 
-	void cleanup(rvkbucket& rdata, texdata& tex) {
+	void cleanup(rdev& rdata, texdata& tex) {
 		if (tex.imgsampler)
 			vkDestroySampler(rdata.vkdevice.device, tex.imgsampler, nullptr);
 
@@ -473,7 +487,7 @@ namespace rview::rvk::tex {
 	}
 
 	//useless
-	void cleanuptpl(rvkbucket& rdata, VkDescriptorSetLayout& layout, VkDescriptorPool& pool) {
+	void cleanuptpl(rdev& rdata, VkDescriptorSetLayout& layout, VkDescriptorPool& pool) {
 		vkDestroyDescriptorPool(rdata.vkdevice.device, pool, nullptr);
 	}
 }

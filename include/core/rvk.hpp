@@ -73,6 +73,8 @@ enum struct replaydirection { forward = 0, backward };
 enum struct blendmode { fadeinout = 0, crossfade, additive };
 enum struct ikmode { off = 0, ccd, fabrik };
 
+inline constexpr VkDeviceSize fbelt{8ull << 20};
+
 struct StagingBelt {
 	VkBuffer buffer = VK_NULL_HANDLE;
 	VmaAllocation allocation = nullptr;
@@ -80,7 +82,7 @@ struct StagingBelt {
 	VkDeviceSize capacity = 0;
 	VkDeviceSize currentOffset = 0;
 
-	bool init(VmaAllocator allocator, VkDeviceSize size = 256 * 1024 * 1024) {
+	bool init(VmaAllocator allocator, VkDeviceSize size) {
 		capacity = size;
 		VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
 								  .size = size,
@@ -434,12 +436,10 @@ struct alignas(64) rdev {
 
 	VkQueue graphicsQ{VK_NULL_HANDLE};
 	VkQueue presentQ{VK_NULL_HANDLE};
-	VkQueue computeQ{VK_NULL_HANDLE};
 	VkQueue transferQ{VK_NULL_HANDLE};
 
 	uint32_t graphicsQidx{};
 	uint32_t presentQidx{};
-	uint32_t computeQidx{};
 	uint32_t transferQidx{};
 
 	rctx ctx{};
@@ -449,9 +449,6 @@ struct alignas(64) rdev {
 
 	std::array<VkDescriptorPool, 1> dpools = {VK_NULL_HANDLE};
 	std::array<VkSampler, 2> samplerz{};
-
-	VkDeviceSize fbelt{256ull << 20};
-	bool wkeep{true};
 };
 
 struct alignas(64) rwind {
@@ -507,17 +504,8 @@ struct rpic {
 
 struct alignas(64) rframe {
 	std::array<VkCommandPool, 3> cpools_graphics = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
-	std::array<VkCommandPool, 3> cpools_compute = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
-	std::array<VkCommandPool, 3> cpools_transfer = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
-	std::array<VkCommandPool, 3> cpools_present = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
 
 	std::array<std::array<VkCommandBuffer, 3>, 3> cbuffers_graphics = {{{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE},
-																		{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE},
-																		{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE}}};
-	std::array<std::array<VkCommandBuffer, 3>, 3> cbuffers_compute = {{{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE},
-																	   {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE},
-																	   {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE}}};
-	std::array<std::array<VkCommandBuffer, 3>, 3> cbuffers_transfer = {{{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE},
 																		{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE},
 																		{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE}}};
 
@@ -550,7 +538,7 @@ namespace rpool {
 	}
 };
 // useless now everything uses the death row now
-inline void safe_cleanup(rvkbucket& objs, GpuBuffer& bufferData) {
+inline void safe_cleanup(rdev& objs, GpuBuffer& bufferData) {
 	VkBuffer buf = bufferData.buffer;
 	VmaAllocation alloc = bufferData.alloc;
 

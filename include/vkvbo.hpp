@@ -4,7 +4,7 @@
 #include <fastgltf/core.hpp>
 namespace vkvbo {
 
-	inline bool init(rvkbucket& mvkobjs, GpuBuffer& vbdata, VkDeviceSize bsize, VkBufferUsageFlags usage) {
+	inline bool init(VmaAllocator alloc, GpuBuffer& vbdata, VkDeviceSize bsize, VkBufferUsageFlags usage) {
 		VkBufferCreateInfo binfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
 		binfo.size = bsize;
 		binfo.usage = usage;
@@ -13,7 +13,7 @@ namespace vkvbo {
 		VmaAllocationCreateInfo bainfo{};
 		bainfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 
-		if (vmaCreateBuffer(mvkobjs.alloc, &binfo, &bainfo, &vbdata.buffer, &vbdata.alloc, nullptr) != VK_SUCCESS) {
+		if (vmaCreateBuffer(alloc, &binfo, &bainfo, &vbdata.buffer, &vbdata.alloc, nullptr) != VK_SUCCESS) {
 			std::cerr << "gpu out of memory probably, memory attempted to allocate: " << bsize << "\n";
 			return false;
 		}
@@ -23,7 +23,7 @@ namespace vkvbo {
 		return true;
 	}
 
-	inline VkBufferMemoryBarrier2 record_upload(rvkbucket& mvkobjs,
+	inline VkBufferMemoryBarrier2 record_upload(rdev& mvkobjs,
 												VkCommandBuffer& cbuffer,
 												GpuBuffer& targetBuffer,
 												const fastgltf::Buffer& buffer,

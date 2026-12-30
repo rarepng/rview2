@@ -27,8 +27,7 @@ struct rwres {
 	bool stopped;
 };
 
-template <typename R, size_t N>
-void rwpush(std::array<R, N>& ring, const rwref& s, const R& r) noexcept {
+template <typename R, size_t N> void rwpush(std::array<R, N>& ring, const rwref& s, const R& r) noexcept {
 	static_assert(std::has_single_bit(N));
 	static_assert(std::is_trivially_copyable_v<R>);
 	ring[s.head] = r;

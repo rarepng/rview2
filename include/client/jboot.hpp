@@ -47,7 +47,7 @@ namespace client {
 							if (!staging.meshes.empty()) {
 								std::vector<uint32_t> uploadedTexIDs(staging.textures.size(), 0xFFFFFFFF);
 
-								staging.assignedModelID = model_manager::commit_staging_to_vulkan(mvkobjs, staging, uploadedTexIDs);
+								staging.assignedModelID = model_manager::cmodel(mvkobjs, staging, uploadedTexIDs);
 								gm.lstep(mstep::committed);
 								SDL_Log("[load %u] committed as model %u", 999999, staging.assignedModelID);
 								auto it = model_manager::g_cpuModels.find(staging.assignedModelID);
@@ -165,7 +165,7 @@ namespace client {
 						if (!staging.meshes.empty()) {
 							std::vector<uint32_t> uploadedTexIDs(staging.textures.size(), 0xFFFFFFFF);
 
-							staging.assignedModelID = model_manager::commit_staging_to_vulkan(mvkobjs, staging, uploadedTexIDs);
+							staging.assignedModelID = model_manager::cmodel(mvkobjs, staging, uploadedTexIDs);
 
 							auto it = model_manager::g_cpuModels.find(staging.assignedModelID);
 							staging.defaultPool = (it != model_manager::g_cpuModels.end() && !it->second.defaultClips.empty())

@@ -72,7 +72,7 @@ namespace race {
 
 	inline bool ispiece(const track& t, const tbox& b, const rpiece& r) noexcept {
 		return b.model == r.model && std::abs(b.x - t.spawn.x - r.x) <= 0.05f && std::abs(b.y - t.spawn.y - r.y) <= 0.05f &&
-			std::abs(b.z - t.spawn.z - r.z) <= 0.05f;
+			   std::abs(b.z - t.spawn.z - r.z) <= 0.05f;
 	}
 
 	bool trload(const char* path, track& t) noexcept;

@@ -209,11 +209,8 @@ namespace {
 	}
 
 	void tline(const char* pre, uint64_t ms) noexcept {
-		ImGui::Text("%s%u:%02u.%03u",
-					pre,
-					static_cast<unsigned>(ms / 60000u),
-					static_cast<unsigned>(ms / 1000u % 60u),
-					static_cast<unsigned>(ms % 1000u));
+		ImGui::Text(
+			"%s%u:%02u.%03u", pre, static_cast<unsigned>(ms / 60000u), static_cast<unsigned>(ms / 1000u % 60u), static_cast<unsigned>(ms % 1000u));
 	}
 
 	void cwindow(const race::snap& s) noexcept {
@@ -329,10 +326,8 @@ namespace {
 				std::snprintf(all, sizeof all, "remove all %u", n);
 
 				ImGui::Text("model %u", b.model);
-				ImGui::Text("%.1f x %.1f x %.1f m",
-							static_cast<double>(2.0f * b.hx),
-							static_cast<double>(2.0f * b.hy),
-							static_cast<double>(2.0f * b.hz));
+				ImGui::Text(
+					"%.1f x %.1f x %.1f m", static_cast<double>(2.0f * b.hx), static_cast<double>(2.0f * b.hy), static_cast<double>(2.0f * b.hz));
 				ImGui::Text("%u pieces", n);
 
 				if (ImGui::Button("next")) {
@@ -498,9 +493,7 @@ void client::frame(rvkbucket& mvkobjs) {
 	if (std::exchange(gmdirty, false))
 		remark();
 
-	const auto axis = [](uint32_t p, uint32_t m) static noexcept {
-		return static_cast<int8_t>(127 * (((gkeys & p) != 0) - ((gkeys & m) != 0)));
-	};
+	const auto axis = [](uint32_t p, uint32_t m) static noexcept { return static_cast<int8_t>(127 * (((gkeys & p) != 0) - ((gkeys & m) != 0))); };
 
 	const lastin in{
 		.held = static_cast<uint8_t>(((gkeys & khand) != 0 ? race::HHAND : 0) | ((gkeys & krewind) != 0 ? race::HREWIND : 0) |
@@ -514,12 +507,7 @@ void client::frame(rvkbucket& mvkobjs) {
 
 	if (in != glast &&
 		pushcmd(race::ckind::input,
-				{.arg = in.held,
-				 .steer = in.steer,
-				 .gas = in.gas,
-				 .pitch = in.pitch,
-				 .roll = in.roll,
-				 .ref = static_cast<uint8_t>(in.yaw)})) {
+				{.arg = in.held, .steer = in.steer, .gas = in.gas, .pitch = in.pitch, .roll = in.roll, .ref = static_cast<uint8_t>(in.yaw)})) {
 		glast = in;
 		race::vlook(nullptr);
 	}
@@ -540,7 +528,7 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 		return;
 
 	constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs |
-		ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+									   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
 
 	const race::snap& s = gsnap->s;
 	const auto [vx, vy, vz] = s.vel;

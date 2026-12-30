@@ -124,16 +124,16 @@ namespace vkrenderer {
 	inline VmaAllocation m_modelRegistryAlloc = VK_NULL_HANDLE;
 	inline std::atomic<bool> m_requiresUpload{false};
 
-	bool initglobalmorphs(rvkbucket& mvkobjs);
+	bool imorphs(rdev& mvkobjs);
 
-	void sync_assets_to_gpu(VkCommandBuffer cmd, rvkbucket& mvkobjs);
+	void sync_assets_to_gpu(VkCommandBuffer cmd, rdev& mvkobjs);
 	bool ges();
-	bool initcpuQs(rvkbucket& mvkobjs);
-	bool initglobalmats(rvkbucket& mvkobjs);
-	bool initglobalinstances(rvkbucket& mvkobjs);
-	bool initglobalindirect(rvkbucket& mvkobjs);
-	bool initglobalidrectUNINDEXED(rvkbucket& mvkobjs);
-	void update_dynamic_instances(rvkbucket& mvkobjs, uint32_t read_frame);
+	bool ibelts(rdev& mvkobjs);
+	bool initglobalmats(rdev& mvkobjs);
+	bool initglobalinstances(rdev& mvkobjs);
+	bool initglobalindirect(rdev& mvkobjs);
+	bool initglobalidrectUNINDEXED(rdev& mvkobjs);
+	void uinstances(rdev& mvkobjs, uint32_t read_frame);
 	bool create_obs_target(rvkbucket& mvkobjs);
 	bool init_obs_bridge(void* shared_handle, uint32_t width, uint32_t height, const uint8_t* device_luid);
 	// void cleanup_obs_bridge();
@@ -158,7 +158,7 @@ namespace vkrenderer {
 	bool createcommandbuffer(rvkbucket& mvkobjs);
 	bool createsyncobjects(rvkbucket& mvkobjs);
 	bool initui(rvkbucket& mvkobjs);
-	bool initvma(rvkbucket& mvkobjs);
+	bool initvma(rdev& mvkobjs);
 	bool recreateswapchain(rvkbucket& mvkobjs);
 	float navmesh(float x, float z);
 	glm::vec3 navmeshnormal(float x, float z);
@@ -180,9 +180,9 @@ namespace vkrenderer {
 	inline bool g_openDropModal = false;
 	inline std::vector<model_manager::StagingModelData> g_commit_queue;
 
-	void spawnall(rvkbucket& mvkobjs, VkCommandBuffer c);
+	void spawnall(rdev& mvkobjs, VkCommandBuffer c);
 	void cancelall();
-	void commitspawn(rvkbucket& mvkobjs, VkCommandBuffer c, model_manager::StagingModelData&& drop);
+	void commitspawn(rdev& mvkobjs, VkCommandBuffer c, model_manager::StagingModelData&& drop);
 	void cancelspawn(uint32_t id);
 	struct CondemnedAsset {
 		GpuBuffer vbo;

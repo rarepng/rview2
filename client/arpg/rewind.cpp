@@ -53,10 +53,8 @@ void arpgsim::scrub() noexcept {
 		return true;
 	};
 	const auto step = [&](const trec& r, uint32_t h) noexcept { return back(r, h); };
-	const auto [steps, _, stopped] = rwback(hist,
-		{led.head, led.count, led.hold, led.rfrac, led.scrub},
-		{tun.rcatch, tun.rmin, tun.raccel, tun.rstep},
-		begin, step);
+	const auto [steps, _, stopped] =
+		rwback(hist, {led.head, led.count, led.hold, led.rfrac, led.scrub}, {tun.rcatch, tun.rmin, tun.raccel, tun.rstep}, begin, step);
 	if (stopped) {
 		if (led.stop == RSNONE)
 			led.stop = RSEND;

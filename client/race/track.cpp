@@ -91,8 +91,7 @@ void race::trdrop(track& t, std::span<const uint32_t> models, std::span<const rp
 	}
 
 	std::erase_if(t.box, [&](const tbox& b) noexcept {
-		return std::ranges::contains(models, b.model) ||
-			std::ranges::any_of(pieces, [&](const rpiece& r) noexcept { return ispiece(t, b, r); });
+		return std::ranges::contains(models, b.model) || std::ranges::any_of(pieces, [&](const rpiece& r) noexcept { return ispiece(t, b, r); });
 	});
 
 	trhash(t);
@@ -198,7 +197,17 @@ void race::trwall(track& t) noexcept {
 	t.nitro.clear();
 	t.box.resize(1);
 	t.box.append_range(std::views::iota(1u, 88u) | std::views::transform([](uint32_t i) static noexcept {
-		return tbox{2, 6.25f - 0.03f * static_cast<float>(i & 1), 2.0f, 50.0f + 20.0f * static_cast<float>(i), 0.0f, 0.0f, 0.0f, 1.0f, 0.25f, 2.0f, 10.0f};
-	}));
+						   return tbox{2,
+									   6.25f - 0.03f * static_cast<float>(i & 1),
+									   2.0f,
+									   50.0f + 20.0f * static_cast<float>(i),
+									   0.0f,
+									   0.0f,
+									   0.0f,
+									   1.0f,
+									   0.25f,
+									   2.0f,
+									   10.0f};
+					   }));
 	trhash(t);
 }

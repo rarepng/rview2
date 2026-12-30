@@ -191,7 +191,7 @@ namespace model_manager {
 		std::vector<DualQuatScale> finalJointDQs;
 	};
 
-	void init_gpu_joint_buffers(rvkbucket& mvkobjs);
+	void ijoints(rdev& mvkobjs);
 
 
 
@@ -665,10 +665,10 @@ namespace model_manager {
 	std::string get_glb_json_chunk(std::string_view filepath);
 	StagingModelData parse_model_to_staging(std::string_view filepath, uint32_t dropID = 0xFFFFFFFF);
 
-	uint32_t commit_staging_to_vulkan(rvkbucket& mvkobjs, StagingModelData& staging, std::vector<uint32_t>& uploadedTextureBindlessIDs);
+	uint32_t cmodel(rdev& mvkobjs, StagingModelData& staging, std::vector<uint32_t>& uploadedTextureBindlessIDs);
 
 
-	void upload_joint_matrices(rvkbucket& mvkobjs, uint32_t read_frame);
+	void ujoints(rdev& mvkobjs, uint32_t read_frame);
 
 
 	struct Entity {
@@ -898,7 +898,7 @@ namespace model_manager {
 
 	inline Registry g_registry;
 
-	inline void UpdateAttachments() {
+	inline void uattachments() {
 		ZoneScopedN("Update Attachments");
 		uint32_t active_instances = g_scene.entity_count.load(std::memory_order_relaxed);
 
@@ -1156,7 +1156,7 @@ namespace model_manager {
 		}
 	}
 
-	inline void DispatchAnimationJobs(float deltaTime, uint32_t write_frame) {
+	inline void djobs(float deltaTime, uint32_t write_frame) {
 		ZoneScoped;
 
 		if (g_animPoolRegistry.get_active_count() <= 1)
@@ -1266,7 +1266,7 @@ namespace model_manager {
 	struct ChunkUploader {
 		static constexpr size_t CHUNK_SIZE = 16 * 1024 * 1024;
 
-		rvkbucket& mvkobjs;
+		rdev& mvkobjs;
 		size_t capacity = 0;
 		size_t used = 0;
 		bool recording = false;
@@ -1283,7 +1283,7 @@ namespace model_manager {
 		ChunkUploader& operator=(const ChunkUploader&) = delete;
 
 
-		explicit ChunkUploader(rvkbucket& objs, size_t stagingSize = CHUNK_SIZE)
+		explicit ChunkUploader(rdev& objs, size_t stagingSize = CHUNK_SIZE)
 			: mvkobjs(objs), capacity(std::min(std::max<size_t>(stagingSize, 64 * 1024), CHUNK_SIZE)) {
 			VkBufferCreateInfo binfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
 			binfo.size = capacity;
@@ -1295,8 +1295,8 @@ namespace model_manager {
 
 			vmaCreateBuffer(mvkobjs.alloc, &binfo, &vmaallocinfo, &stagingBuffer, &stagingAlloc, &stagingAllocInfo);
 
-			transferQFamily = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::transfer).value();
-			graphicsQFamily = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::graphics).value();
+			transferQFamily = mvkobjs.transferQidx;
+			graphicsQFamily = mvkobjs.graphicsQidx;
 
 			VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
 			poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT | VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -1392,6 +1392,17 @@ namespace model_manager {
 				dep.bufferMemoryBarrierCount = 1;
 				dep.pBufferMemoryBarriers = &release;
 				vkCmdPipelineBarrier2(cmd, &dep);
+			} else {
+				VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+				b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+				b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+				b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+				b.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+
+				VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+				dep.memoryBarrierCount = 1;
+				dep.pMemoryBarriers = &b;
+				vkCmdPipelineBarrier2(cmd, &dep);
 			}
 		}
 
@@ -1406,7 +1417,7 @@ namespace model_manager {
 	};
 
 
-	inline void async_chunked_upload(rvkbucket& mvkobjs, GpuBuffer& dstBuffer, const void* srcData, size_t totalSize) {
+	inline void async_chunked_upload(rdev& mvkobjs, GpuBuffer& dstBuffer, const void* srcData, size_t totalSize) {
 		if (totalSize == 0)
 			return;
 
@@ -1416,34 +1427,45 @@ namespace model_manager {
 }
 
 inline lfmpmc<StagingBelt*, 16> g_worker_belts; // magic
-inline constexpr VkDeviceSize wbelt{128ull << 20};
+inline constexpr VkDeviceSize wbelt{16ull << 20};
+inline constexpr uint32_t mbelts = 4;
+inline std::atomic<uint32_t> nbelts{0};
 
-inline void wpush(rvkbucket& mvkobjs, StagingBelt* belt) {
-	if (!mvkobjs.wkeep)
-		belt->free(mvkobjs.alloc);
-
+inline void wpush(StagingBelt* belt) {
 	while (!g_worker_belts.push(belt)) {
 		rview::core::cpu_relax();
 	}
 }
 
-inline StagingBelt* wpop(rvkbucket& mvkobjs) {
+inline StagingBelt* wpop(VmaAllocator alloc) {
 	StagingBelt* belt = nullptr;
 
 	while (!g_worker_belts.pop(belt)) {
-		rview::core::cpu_relax();
-	}
+		uint32_t n = nbelts.load(std::memory_order_relaxed);
 
-	if (!belt->buffer && !belt->init(mvkobjs.alloc, wbelt)) {
-		wpush(mvkobjs, belt);
+		if (n >= mbelts) {
+			rview::core::cpu_relax();
+			continue;
+		}
+
+		if (!nbelts.compare_exchange_weak(n, n + 1, std::memory_order_relaxed))
+			continue;
+
+		belt = new StagingBelt();
+
+		if (belt->init(alloc, wbelt))
+			break;
+
+		delete belt;
+		nbelts.fetch_sub(1, std::memory_order_relaxed);
 		throw std::runtime_error("no memory for a worker belt");
 	}
 
 	return belt;
 }
 
-struct AsyncTransferContext {
-	rvkbucket& mvkobjs;
+struct uctx {
+	rdev& mvkobjs;
 	StagingBelt* belt;
 	VkCommandBuffer cmd;
 	VkFence fence;
@@ -1471,16 +1493,27 @@ struct AsyncTransferContext {
 		vkBeginCommandBuffer(cmd, &beginInfo);
 	}
 
-	VkDeviceSize safe_reserve(VkDeviceSize size) {
-		VkDeviceSize offset = belt->reserve(size);
-		if (offset == VK_WHOLE_SIZE) {
-			flush_and_reset();
-			offset = belt->reserve(size);
-			if (offset == VK_WHOLE_SIZE) {
-				// i can probably find a way to fragment the single asset
-				throw std::runtime_error("single asset chunk exceeds belt capacity X_X");
+	void ubytes(VkBuffer dst, VkDeviceSize to, const void* src, VkDeviceSize size) {
+		const uint8_t* from = static_cast<const uint8_t*>(src);
+
+		while (size > 0) {
+			const VkDeviceSize n = std::min(belt->room(), size);
+
+			if (n == 0) {
+				flush_and_reset();
+				continue;
 			}
+
+			const VkDeviceSize at = belt->reserve(n);
+			std::memcpy(belt->mappedData + at, from, n);
+			vmaFlushAllocation(mvkobjs.alloc, belt->allocation, at, n);
+
+			const VkBufferCopy region{at, to, n};
+			vkCmdCopyBuffer(cmd, belt->buffer, dst, 1, &region);
+
+			from += n;
+			to += n;
+			size -= n;
 		}
-		return offset;
 	}
 };

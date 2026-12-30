@@ -139,7 +139,8 @@ int main(int argc, char** argv) {
 		if (gsim.badrest != 0)
 			std::snprintf(rest, sizeof rest, "%u", gsim.badrest);
 
-		std::printf("racetest: track %s %016llx boxes %u ticks %llu hash %016llx%s pos %.3f %.3f %.3f speed %.2f height %.3f ground %x up %.3f air %u runs %u "
+		std::printf("racetest: track %s %016llx boxes %u ticks %llu hash %016llx%s pos %.3f %.3f %.3f speed %.2f height %.3f ground %x up %.3f air "
+					"%u runs %u "
 					"ttick %u rewinds %u pen %u count %u restore %s state %u result %u nos %.2f\n",
 					t.name.c_str(),
 					static_cast<unsigned long long>(t.hash),

@@ -150,7 +150,7 @@ void client::event(rvkbucket& mvkobjs, const SDL_Event& e) {
 								if (!staging.meshes.empty()) {
 									std::vector<uint32_t> uploadedTexIDs(staging.textures.size(), 0xFFFFFFFF);
 
-									staging.assignedModelID = model_manager::commit_staging_to_vulkan(mvkobjs, staging, uploadedTexIDs);
+									staging.assignedModelID = model_manager::cmodel(mvkobjs, staging, uploadedTexIDs);
 									SDL_Log("[load %u] committed as model %u", currentDropID, staging.assignedModelID);
 									auto it = model_manager::g_cpuModels.find(staging.assignedModelID);
 									staging.defaultPool = (it != model_manager::g_cpuModels.end() && !it->second.defaultClips.empty())

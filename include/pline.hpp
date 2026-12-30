@@ -8,7 +8,7 @@
 #include <glm/glm.hpp>
 
 namespace pline {
-	inline bool init(rvkbucket& mvkobjs,
+	inline bool init(rdev& mvkobjs,
 					 VkPipelineLayout& playout,
 					 VkPipeline& pipeline,
 					 VkPrimitiveTopology topology,
@@ -118,7 +118,7 @@ namespace pline {
 
 		return true;
 	}
-	inline bool initcompute(rvkbucket& mvkobjs, VkPipelineLayout& playout, VkPipeline& pipeline, std::vector<std::string_view> sfiles) {
+	inline bool initcompute(rdev& mvkobjs, VkPipelineLayout& playout, VkPipeline& pipeline, std::vector<std::string_view> sfiles) {
 		if (sfiles.size() < 1)
 			return false;
 
@@ -157,7 +157,7 @@ namespace pline {
 		return true;
 	}
 
-	inline void cleanup(rvkbucket& mvkobjs, VkPipeline& pipeline) {
+	inline void cleanup(rdev& mvkobjs, VkPipeline& pipeline) {
 		vkDestroyPipeline(mvkobjs.vkdevice.device, pipeline, nullptr);
 	}
 

@@ -6,7 +6,7 @@
 #include <string_view>
 #include <cstdint>
 
-struct AsyncTransferContext;
+struct uctx;
 
 namespace fastgltf {
 	class Asset;
@@ -26,9 +26,9 @@ namespace rview::rvk {
 			return current_head + count <= MAX_GLOBAL_TEXTURES;
 		}
 	};
-	void init_heap(rvkbucket& bucket, TextureHeap& heap);
-	int32_t upload_texture(rvkbucket& bucket, TextureHeap& heap, fastgltf::Image& image, fastgltf::Asset& asset);
-	void destroy_heap(rvkbucket& bucket, TextureHeap& heap);
+	void init_heap(rdev& bucket, TextureHeap& heap);
+	int32_t upload_texture(rdev& bucket, TextureHeap& heap, fastgltf::Image& image, fastgltf::Asset& asset);
+	void destroy_heap(rdev& bucket, TextureHeap& heap);
 
 	using TextureErrorCallback = std::function<void(std::string_view)>;
 
@@ -39,17 +39,17 @@ namespace rview::rvk {
 }
 
 namespace rview::rvk::tex {
-	texdata upload_texture_async(AsyncTransferContext& ctx, const uint8_t* pixels, int w, int h);
+	texdata utex(uctx& ctx, const uint8_t* pixels, int w, int h);
 	[[nodiscard]] BatchResult
-	load_batch(rvkbucket& rdata, std::vector<texdata>& out_textures, fastgltf::Asset& model, rview::rvk::TextureErrorCallback on_error = nullptr);
+	load_batch(rdev& rdata, std::vector<texdata>& out_textures, fastgltf::Asset& model, rview::rvk::TextureErrorCallback on_error = nullptr);
 
-	bool update_descriptor_set(rvkbucket& rdata, std::vector<texdata>& textures);
+	bool update_descriptor_set(rdev& rdata, std::vector<texdata>& textures);
 
-	void init_descriptors(rvkbucket& rdata);
+	void init_descriptors(rdev& rdata);
 
-	bool load_env_map(rvkbucket& rdata, texdata& out_env_map);
+	bool lenv(rvkbucket& rdata, texdata& out_env_map);
 
-	static inline bool createlayout(rvkbucket& objs, std::shared_ptr<VkDescriptorSetLayout> layout) {
+	static inline bool createlayout(rdev& objs, std::shared_ptr<VkDescriptorSetLayout> layout) {
 		if (*layout != VK_NULL_HANDLE)
 			return true;
 
@@ -72,6 +72,6 @@ namespace rview::rvk::tex {
 		return vkCreateDescriptorSetLayout(objs.vkdevice.device, &layoutInfo, nullptr, layout.get()) == VK_SUCCESS;
 	}
 
-	void cleanup(rvkbucket& rdata, texdata& tex);
-	void cleanuptpl(rvkbucket& rdata, VkDescriptorSetLayout& layout, VkDescriptorPool& pool);
+	void cleanup(rdev& rdata, texdata& tex);
+	void cleanuptpl(rdev& rdata, VkDescriptorSetLayout& layout, VkDescriptorPool& pool);
 }

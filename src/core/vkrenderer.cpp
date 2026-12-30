@@ -75,7 +75,7 @@ void vkrenderer::immediate_submit(rvkbucket& mvkobjs, std::function<void(VkComma
 }
 
 // gotta move these somewhere more reasonable someday
-bool init_global_samplers(rvkbucket& objs) {
+bool init_global_samplers(rdev& objs) {
 	VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
 	info.magFilter = VK_FILTER_LINEAR;
 	info.minFilter = VK_FILTER_LINEAR;
@@ -324,14 +324,14 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 	// 	return initvma(mvkobjs) && getqueue(mvkobjs) &&
 	// 	       createswapchain(mvkobjs) && createdepthbuffer(mvkobjs) &&
 	// 	       createcommandpool(mvkobjs) && createcommandbuffer(mvkobjs) &&
-	// 	       createsyncobjects(mvkobjs) && createpools(mvkobjs) && initcpuQs(mvkobjs) &&
+	// 	       createsyncobjects(mvkobjs) && createpools(mvkobjs) && ibelts(mvkobjs) &&
 	// 		   playout::init_bindless(mvkobjs) &&
 	// 		   ubo::init_global(mvkobjs) &&
 	// 		   initglobalmats(mvkobjs) &&
 	// 	       init_global_samplers(mvkobjs) &&
 	// 	       init_dummy_textures(mvkobjs,
 	// 	                           mvkobjs.cpools_graphics.at(0)) &&
-	// 	       rview::rvk::tex::load_env_map(mvkobjs, mvkobjs.exrtex.at(0));
+	// 	       rview::rvk::tex::lenv(mvkobjs, mvkobjs.exrtex.at(0));
 	// 			//  ubo::init_global(mvkobjs);
 	// 	// might switch to passing mvk idk, maybe replace the whole mvkobjs
 	// 	// bucket with something more functional
@@ -390,7 +390,7 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 	if (!createsyncobjects(mvkobjs))
 		return false;
 
-	if (!initcpuQs(mvkobjs))
+	if (!ibelts(mvkobjs))
 		return false;
 
 	model_manager::reserve_mega_buffers(rview::anim::megabuffers);
@@ -401,7 +401,7 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 	if (!initglobalmats(mvkobjs))
 		return false;
 
-	model_manager::init_gpu_joint_buffers(mvkobjs);
+	model_manager::ijoints(mvkobjs);
 
 	if (!playout::init_pipelines(mvkobjs))
 		return false;
@@ -412,7 +412,7 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 	if (!init_dummy_textures(mvkobjs, mvkobjs.cpools_graphics.at(0)))
 		return false;
 
-	if (!rview::rvk::tex::load_env_map(mvkobjs, rview::core::exrtex.at(0)))
+	if (!rview::rvk::tex::lenv(mvkobjs, rview::core::exrtex.at(0)))
 		return false;
 
 	vkDeviceWaitIdle(mvkobjs.vkdevice.device);
@@ -423,7 +423,7 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 	if (!initglobalinstances(mvkobjs))
 		return false;
 
-	if (!initglobalmorphs(mvkobjs))
+	if (!imorphs(mvkobjs))
 		return false;
 
 	if (!initglobalindirect(mvkobjs))
@@ -455,24 +455,10 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 
 	return true;
 }
-bool vkrenderer::initcpuQs(rvkbucket& mvkobjs) {
-	for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
-		if constexpr (rview::core::platform::is_android) {
-			if (!mvkobjs.sbelts[i].init(mvkobjs.alloc, 32 * 1024 * 1024))
-				return false;
-		} else {
-			if (!mvkobjs.sbelts[i].init(mvkobjs.alloc, mvkobjs.fbelt))
-				return false;
-		}
-	}
-
-	// only 4
-	for (uint32_t i = 0; i < 4; ++i) {
-		StagingBelt* workerBelt = new StagingBelt();
-		if (mvkobjs.wkeep && !workerBelt->init(mvkobjs.alloc, wbelt))
+bool vkrenderer::ibelts(rdev& mvkobjs) {
+	for (auto& belt : mvkobjs.sbelts) {
+		if (!belt.init(mvkobjs.alloc, fbelt))
 			return false;
-
-		wpush(mvkobjs, workerBelt);
 	}
 
 	return true;
@@ -487,7 +473,7 @@ bool vkrenderer::initscene(rvkbucket& mvkobjs) {
 
 	return true;
 }
-bool vkrenderer::initglobalmats(rvkbucket& mvkobjs) {
+bool vkrenderer::initglobalmats(rdev& mvkobjs) {
 	size_t bufferSize = rview::core::MAX_GLOBAL_MATERIALS * sizeof(MaterialData);
 	VkBufferCreateInfo binfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
 	binfo.size = bufferSize;
@@ -541,7 +527,7 @@ bool vkrenderer::initglobalmats(rvkbucket& mvkobjs) {
 	vkUpdateDescriptorSets(mvkobjs.vkdevice.device, 1, &write, 0, nullptr);
 	return true;
 }
-bool vkrenderer::initglobalinstances(rvkbucket& mvkobjs) {
+bool vkrenderer::initglobalinstances(rdev& mvkobjs) {
 	rview::core::frameInstances.reserve(SceneData::MAX_ENTITIES);
 
 	for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -604,7 +590,7 @@ bool vkrenderer::initglobalinstances(rvkbucket& mvkobjs) {
 
 	return true;
 }
-bool vkrenderer::initglobalindirect(rvkbucket& mvkobjs) {
+bool vkrenderer::initglobalindirect(rdev& mvkobjs) {
 	for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
 		VkBufferCreateInfo ibinfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
 		ibinfo.size = sizeof(VkDrawIndexedIndirectCommand) * SceneData::MAX_ENTITIES;
@@ -637,12 +623,12 @@ bool vkrenderer::initglobalindirect(rvkbucket& mvkobjs) {
 
 	return true;
 }
-bool vkrenderer::initglobalidrectUNINDEXED(rvkbucket& mvkobjs) {
+bool vkrenderer::initglobalidrectUNINDEXED(rdev& mvkobjs) {
 	uint32_t maxDrawCommands = rview::core::platform::is_android ? 10000 : 100000;
 
 	for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; i++) {
 
-		if (!vkvbo::init(mvkobjs,
+		if (!vkvbo::init(mvkobjs.alloc,
 						 rview::core::g_indirectCommandBuffers[i],
 						 maxDrawCommands * sizeof(VkDrawIndirectCommand),
 						 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT)) {
@@ -661,7 +647,7 @@ bool vkrenderer::initglobalidrectUNINDEXED(rvkbucket& mvkobjs) {
 	}
 
 
-	if (!vkvbo::init(mvkobjs,
+	if (!vkvbo::init(mvkobjs.alloc,
 					 rview::core::g_indirectCountBuffers,
 					 sizeof(uint32_t) * rview::core::MAX_FRAMES_IN_FLIGHT,
 					 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
@@ -680,7 +666,7 @@ bool vkrenderer::initglobalidrectUNINDEXED(rvkbucket& mvkobjs) {
 
 	return true;
 }
-void vkrenderer::update_dynamic_instances(rvkbucket& mvkobjs, uint32_t read_frame) {
+void vkrenderer::uinstances(rdev& mvkobjs, uint32_t read_frame) {
 	uint32_t active_instances = g_scene.entity_count.load(std::memory_order_relaxed);
 
 	if (active_instances == 0)
@@ -750,7 +736,7 @@ void vkrenderer::update_dynamic_instances(rvkbucket& mvkobjs, uint32_t read_fram
 	vmaFlushAllocation(mvkobjs.alloc, g_morphWeightBuffers[rview::core::currentFrame].alloc, 0, total_morph_bytes);
 	vmaUnmapMemory(mvkobjs.alloc, g_morphWeightBuffers[rview::core::currentFrame].alloc);
 }
-bool vkrenderer::initvma(rvkbucket& mvkobjs) {
+bool vkrenderer::initvma(rdev& mvkobjs) {
 	VmaAllocatorCreateInfo allocinfo{};
 	allocinfo.vulkanApiVersion = rview::core::platform::is_android ? VK_API_VERSION_1_3 : VK_API_VERSION_1_4;
 	allocinfo.physicalDevice = mvkobjs.vkdevice.physical_device;
@@ -776,18 +762,26 @@ bool vkrenderer::getqueue(rvkbucket& mvkobjs) {
 		mvkobjs.presentQ = mvkobjs.vkdevice.get_queue(vkb::QueueType::present).value();
 		mvkobjs.presentQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::present).value();
 	}
-	mvkobjs.computeQ = mvkobjs.vkdevice.get_queue(vkb::QueueType::compute).value();
-	mvkobjs.computeQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::compute).value();
 	auto transfer_queue_ret = mvkobjs.vkdevice.get_queue(vkb::QueueType::transfer);
 
+	mvkobjs.transferQ = mvkobjs.graphicsQ;
+	mvkobjs.transferQidx = mvkobjs.graphicsQidx;
+
 	if (transfer_queue_ret.has_value()) {
-		mvkobjs.transferQ = transfer_queue_ret.value();
-		mvkobjs.transferQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::transfer).value();
-	} else {
-		mvkobjs.transferQ = mvkobjs.vkdevice.get_queue(vkb::QueueType::graphics).value();
-		mvkobjs.transferQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::graphics).value();
+		const uint32_t tidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::transfer).value();
+		std::array<VkQueueFamilyProperties, 16> fams{};
+		uint32_t nfams = static_cast<uint32_t>(fams.size());
+		vkGetPhysicalDeviceQueueFamilyProperties(mvkobjs.vkdevice.physical_device, &nfams, fams.data());
+
+		const uint32_t gran = fams[tidx].minImageTransferGranularity.height;
+
+		if (gran != 0 && 64 % gran == 0) {
+			mvkobjs.transferQ = transfer_queue_ret.value();
+			mvkobjs.transferQidx = tidx;
+		}
 	}
 
+	SDL_Log("[rview2] uploads: queue family %u, graphics: %u", mvkobjs.transferQidx, mvkobjs.graphicsQidx);
 	return true;
 }
 bool vkrenderer::createdepthbuffer(rvkbucket& mvkobjs) {
@@ -903,29 +897,10 @@ bool vkrenderer::createcommandpool(rvkbucket& mvkobjs) {
 	if (!commandpool::createsametype(mvkobjs, mvkobjs.cpools_graphics, vkb::QueueType::graphics)) [[unlikely]] {
 		return false;
 	}
-	if (!commandpool::createsametype(mvkobjs, mvkobjs.cpools_compute, vkb::QueueType::compute)) [[unlikely]] {
-		return false;
-	}
-	if (!commandpool::createsametype(
-			mvkobjs, mvkobjs.cpools_transfer, rview::core::platform::is_android ? vkb::QueueType::graphics : vkb::QueueType::transfer)) [[unlikely]] {
-		return false;
-	}
 	return true;
 }
 bool vkrenderer::createcommandbuffer(rvkbucket& mvkobjs) {
 	for (auto [cpool, cbuffers] : std::views::zip(mvkobjs.cpools_graphics, mvkobjs.cbuffers_graphics)) {
-		if (!commandbuffer::create(mvkobjs, cpool, cbuffers)) [[unlikely]] {
-			return false;
-		}
-	}
-
-	for (auto [cpool, cbuffers] : std::views::zip(mvkobjs.cpools_compute, mvkobjs.cbuffers_compute)) {
-		if (!commandbuffer::create(mvkobjs, cpool, cbuffers)) [[unlikely]] {
-			return false;
-		}
-	}
-
-	for (auto [cpool, cbuffers] : std::views::zip(mvkobjs.cpools_transfer, mvkobjs.cbuffers_transfer)) {
 		if (!commandbuffer::create(mvkobjs, cpool, cbuffers)) [[unlikely]] {
 			return false;
 		}
@@ -945,7 +920,7 @@ bool vkrenderer::initui(rvkbucket& mvkobjs) {
 
 	return true;
 }
-bool vkrenderer::initglobalmorphs(rvkbucket& mvkobjs) {
+bool vkrenderer::imorphs(rdev& mvkobjs) {
 	size_t bufferSize = rview::anim::maxmorphs * sizeof(float);
 
 	for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -1437,7 +1412,7 @@ void vkrenderer::sdlevent(rvkbucket& mvkobjs, const SDL_Event& e) {
 	client::event(mvkobjs, e);
 }
 // && to avoid copy-constructor deleted errors
-void vkrenderer::commitspawn(rvkbucket& mvkobjs, VkCommandBuffer c, model_manager::StagingModelData&& drop) {
+void vkrenderer::commitspawn(rdev& mvkobjs, VkCommandBuffer c, model_manager::StagingModelData&& drop) {
 	gm.lspawn(drop.loadID);
 	if (mvkobjs.transferQidx != mvkobjs.graphicsQidx) {
 		std::vector<VkBufferMemoryBarrier2> acquires(drop.buffersToAcquire.size());
@@ -1508,7 +1483,7 @@ void vkrenderer::commitspawn(rvkbucket& mvkobjs, VkCommandBuffer c, model_manage
 	}
 }
 
-void vkrenderer::spawnall(rvkbucket& mvkobjs, VkCommandBuffer c) {
+void vkrenderer::spawnall(rdev& mvkobjs, VkCommandBuffer c) {
 	for (auto& drop : g_activeDrops) {
 		drop.stagingData.requested_instances = drop.instanceCount;
 		drop.stagingData.spawn_position = drop.spawnPos;
@@ -1541,9 +1516,7 @@ glm::vec3 vkrenderer::navmeshnormal(float x, float z) {
 	return glm::vec3{0.0f, 1.0f, 0.0f};
 }
 
-static constexpr uint32_t ASSET_UPLOAD_BUDGET = 8 * 1024 * 1024; // MAGIC but not that much
-
-void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rvkbucket& mvkobjs) {
+void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rdev& mvkobjs) {
 	if (!g_assets.requiresUpload.load(std::memory_order_acquire))
 		return;
 
@@ -1572,7 +1545,7 @@ void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rvkbucket& mvkobjs) {
 		if (grow) {
 			const uint32_t ncap = std::max(cap * 2, count + slack);
 			GpuBuffer nbuf;
-			vkvbo::init(mvkobjs,
+			vkvbo::init(mvkobjs.alloc,
 						nbuf,
 						ncap * esize,
 						VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
@@ -1593,7 +1566,7 @@ void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rvkbucket& mvkobjs) {
 			descriptors_need_update = true;
 		}
 
-		const VkDeviceSize n = go ? std::min<VkDeviceSize>({count - off, ASSET_UPLOAD_BUDGET / esize, belt.room() / esize}) : 0;
+		const VkDeviceSize n = go ? std::min<VkDeviceSize>(count - off, belt.room() / esize) : 0;
 
 		if (n > 0) {
 			const VkDeviceSize bytes = n * esize;
@@ -1640,25 +1613,6 @@ void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rvkbucket& mvkobjs) {
 		vkDeviceWaitIdle(mvkobjs.vkdevice.device);
 		playout::update_asset_descriptors(mvkobjs);
 	}
-}
-void flush_staging_and_resume(VkCommandBuffer& cmd, VkQueue queue, StagingBelt& belt) {
-	vkEndCommandBuffer(cmd);
-
-	VkSubmitInfo submitInfo{};
-	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-	submitInfo.commandBufferCount = 1;
-	submitInfo.pCommandBuffers = &cmd;
-	vkQueueSubmit(queue, 1, &submitInfo, VK_NULL_HANDLE);
-
-	// AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-	vkQueueWaitIdle(queue);
-
-	belt.reset();
-
-	VkCommandBufferBeginInfo beginInfo{};
-	beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-	beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-	vkBeginCommandBuffer(cmd, &beginInfo);
 }
 template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	ZoneScoped;
@@ -1953,7 +1907,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 							size_t alignedSize = (byteSize + 255) & ~255;
 							GpuBuffer targetVBO;
-							vkvbo::init(mvkobjs, targetVBO, alignedSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+							vkvbo::init(mvkobjs.alloc, targetVBO, alignedSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 							uploader.upload(targetVBO, p->finalJointDQs.data(), byteSize);
 							p->bakedAnimVBO = targetVBO;
 						}
@@ -2067,10 +2021,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			write.descriptorCount = 1;
 			write.pBufferInfo = &bufInfo;
 
-			{
-				std::lock_guard<std::shared_mutex> lock(*rview::core::mtx2);
-				vkUpdateDescriptorSets(mvkobjs.vkdevice.device, 1, &write, 0, nullptr);
-			}
+			{ vkUpdateDescriptorSets(mvkobjs.vkdevice.device, 1, &write, 0, nullptr); }
 
 			if (!pool->finalJointDQs.empty())
 				model_manager::reap(std::move(pool->finalJointDQs));
@@ -2089,21 +2040,21 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	if (model_manager::g_anim_jobs_pending[read_frame].load(std::memory_order_acquire) == 0) {
 		model_manager::CatchUpPools(read_frame);
-		model_manager::UpdateAttachments();
+		model_manager::uattachments();
 		model_manager::reval(read_frame);
-		model_manager::upload_joint_matrices(mvkobjs, read_frame);
+		model_manager::ujoints(mvkobjs, read_frame);
 	}
 
 	gm.stage(mstage::dispatch);
 	model_manager::g_anim_time_accumulator += rview::core::tickdiff;
 
 	if (model_manager::g_anim_jobs_pending[write_frame].load(std::memory_order_acquire) == 0) {
-		model_manager::DispatchAnimationJobs(model_manager::g_anim_time_accumulator, write_frame);
+		model_manager::djobs(model_manager::g_anim_time_accumulator, write_frame);
 		model_manager::g_anim_time_accumulator = 0.0f;
 	}
 
 	gm.stage(mstage::instances);
-	update_dynamic_instances(mvkobjs, read_frame);
+	uinstances(mvkobjs, read_frame);
 	gm.stage(mstage::assetsync);
 	sync_assets_to_gpu(c, mvkobjs);
 	gm.stage(mstage::record);

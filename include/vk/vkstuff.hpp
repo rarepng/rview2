@@ -6,7 +6,7 @@
 
 namespace commandpool {
 
-	static inline bool createsametype(rvkbucket& rdata, const std::span<VkCommandPool>& vkpools, const vkb::QueueType& qtype) {
+	static inline bool createsametype(rdev& rdata, const std::span<VkCommandPool>& vkpools, const vkb::QueueType& qtype) {
 		const auto q_idx_opt = rdata.vkdevice.get_queue_index(qtype);
 
 		if (!q_idx_opt.has_value()) [[unlikely]]
@@ -31,7 +31,7 @@ namespace commandpool {
 
 namespace commandbuffer {
 
-	static inline bool create(rvkbucket& rdata, VkCommandPool& vkpool, const std::span<VkCommandBuffer>& cbuffs) {
+	static inline bool create(rdev& rdata, VkCommandPool& vkpool, const std::span<VkCommandBuffer>& cbuffs) {
 		VkCommandBufferAllocateInfo bufferallocinfo{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
 													.commandPool = vkpool,
 													.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, //not sure

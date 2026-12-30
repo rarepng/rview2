@@ -190,8 +190,6 @@ int main(int argc, char** argv) {
 
 	ghcfg = hargs(argc, argv);
 	rvkbucket mvk{};
-	mvk.fbelt = 16ull << 20;
-	mvk.wkeep = false;
 
 	if (!vkwind::hinit(mvk, ghcfg.ext)) {
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Critical Failure", "Could not find an appropriate device.", nullptr);

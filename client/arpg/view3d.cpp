@@ -338,7 +338,7 @@ namespace {
 				}
 
 				std::vector<uint32_t> uploadedTexIDs(staging.textures.size(), 1u);
-				const uint32_t mid = model_manager::commit_staging_to_vulkan(*pvk, staging, uploadedTexIDs);
+				const uint32_t mid = model_manager::cmodel(*pvk, staging, uploadedTexIDs);
 				gm.lstep(mstep::committed);
 				if (mid == 0xFFFFFFFF) {
 					return;

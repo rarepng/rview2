@@ -147,7 +147,7 @@ namespace race {
 			glm::vec3 hi = -lo;
 			uint32_t at = 0;
 
-			fill([&]<uint32_t N>(uint32_t col, uint32_t row, const vtx (&v)[N]) {
+			fill([&]<uint32_t N>(uint32_t col, uint32_t row, const vtx(&v)[N]) {
 				const float mu = (static_cast<float>(col) + 0.5f) / 8.0f;
 				const float mv = (static_cast<float>(row) + 0.5f) / 8.0f;
 
@@ -226,9 +226,7 @@ namespace race {
 				for (const tbox& b : r) {
 					const int thin = b.hy <= b.hx && b.hy <= b.hz ? 1 : b.hx <= b.hz ? 0 : 2;
 
-					faces(emit, b, len, column(b.model), [thin](int a, uint32_t i, uint32_t j) {
-						return (a == thin ? 0u : 2u) + ((i + j) & 1u);
-					});
+					faces(emit, b, len, column(b.model), [thin](int a, uint32_t i, uint32_t j) { return (a == thin ? 0u : 2u) + ((i + j) & 1u); });
 				}
 			});
 		}
@@ -409,7 +407,7 @@ namespace race {
 				gm.lstep(mstep::parsed);
 
 				std::vector<uint32_t> tex(m.textures.size(), 1u);
-				m.assignedModelID = mm::commit_staging_to_vulkan(mvkobjs, m, tex);
+				m.assignedModelID = mm::cmodel(mvkobjs, m, tex);
 				gm.lstep(mstep::committed);
 
 				if (m.assignedModelID == NONE) {

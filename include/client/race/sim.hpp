@@ -94,37 +94,20 @@ namespace race {
 
 	struct tfield {
 		const char* name;
-		float tuning::*m;
+		float tuning::* m;
 		float lo, hi;
 	};
 
 	inline constexpr std::array<tfield, 26> TF{{
-		{"grav", &tuning::grav, 5.0f, 40.0f},
-		{"vtop", &tuning::vtop, 30.0f, 120.0f},
-		{"vfall", &tuning::vfall, 50.0f, 200.0f},
-		{"accel", &tuning::accel, 4.0f, 40.0f},
-		{"brake", &tuning::brake, 5.0f, 60.0f},
-		{"coast", &tuning::coast, 0.0f, 10.0f},
-		{"vrev", &tuning::vrev, 5.0f, 30.0f},
-		{"grip", &tuning::grip, 0.5f, 4.0f},
-		{"ghand", &tuning::ghand, 0.05f, 1.0f},
-		{"latk", &tuning::latk, 0.05f, 0.6f},
-		{"steerg", &tuning::steerg, 10.0f, 120.0f},
-		{"smax", &tuning::smax, 0.2f, 1.0f},
-		{"srate", &tuning::srate, 1.0f, 20.0f},
-		{"sback", &tuning::sback, 1.0f, 30.0f},
-		{"shz", &tuning::shz, 1.0f, 4.0f},
-		{"sdamp", &tuning::sdamp, 0.1f, 1.5f},
-		{"bump", &tuning::bump, 0.0f, 10.0f},
-		{"roll", &tuning::roll, 0.0f, 1.0f},
-		{"down", &tuning::down, 0.0f, 0.02f},
-		{"gdamp", &tuning::gdamp, 0.0f, 5.0f},
-		{"adamp", &tuning::adamp, 0.0f, 5.0f},
-		{"apitch", &tuning::apitch, 0.0f, 20.0f},
-		{"ayaw", &tuning::ayaw, 0.0f, 20.0f},
-		{"aroll", &tuning::aroll, 0.0f, 20.0f},
-		{"nacc", &tuning::nacc, 1.0f, 4.0f},
-		{"ntop", &tuning::ntop, 1.0f, 2.0f},
+		{"grav", &tuning::grav, 5.0f, 40.0f},	  {"vtop", &tuning::vtop, 30.0f, 120.0f},	  {"vfall", &tuning::vfall, 50.0f, 200.0f},
+		{"accel", &tuning::accel, 4.0f, 40.0f},	  {"brake", &tuning::brake, 5.0f, 60.0f},	  {"coast", &tuning::coast, 0.0f, 10.0f},
+		{"vrev", &tuning::vrev, 5.0f, 30.0f},	  {"grip", &tuning::grip, 0.5f, 4.0f},		  {"ghand", &tuning::ghand, 0.05f, 1.0f},
+		{"latk", &tuning::latk, 0.05f, 0.6f},	  {"steerg", &tuning::steerg, 10.0f, 120.0f}, {"smax", &tuning::smax, 0.2f, 1.0f},
+		{"srate", &tuning::srate, 1.0f, 20.0f},	  {"sback", &tuning::sback, 1.0f, 30.0f},	  {"shz", &tuning::shz, 1.0f, 4.0f},
+		{"sdamp", &tuning::sdamp, 0.1f, 1.5f},	  {"bump", &tuning::bump, 0.0f, 10.0f},		  {"roll", &tuning::roll, 0.0f, 1.0f},
+		{"down", &tuning::down, 0.0f, 0.02f},	  {"gdamp", &tuning::gdamp, 0.0f, 5.0f},	  {"adamp", &tuning::adamp, 0.0f, 5.0f},
+		{"apitch", &tuning::apitch, 0.0f, 20.0f}, {"ayaw", &tuning::ayaw, 0.0f, 20.0f},		  {"aroll", &tuning::aroll, 0.0f, 20.0f},
+		{"nacc", &tuning::nacc, 1.0f, 4.0f},	  {"ntop", &tuning::ntop, 1.0f, 2.0f},
 	}};
 
 	struct trec {

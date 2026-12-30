@@ -787,8 +787,8 @@ namespace model_manager {
 		return staging;
 	}
 
-	uint32_t commit_staging_to_vulkan(rvkbucket& mvkobjs, StagingModelData& staging, std::vector<uint32_t>& uploadedTextureBindlessIDs) {
-		StagingBelt* activeWorkerBelt = wpop(mvkobjs);
+	uint32_t cmodel(rdev& mvkobjs, StagingModelData& staging, std::vector<uint32_t>& uploadedTextureBindlessIDs) {
+		StagingBelt* activeWorkerBelt = wpop(mvkobjs.alloc);
 
 		VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
 		poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT | VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -811,7 +811,7 @@ namespace model_manager {
 		beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 		vkBeginCommandBuffer(transferCmd, &beginInfo);
 
-		AsyncTransferContext transferCtx{mvkobjs, activeWorkerBelt, transferCmd, transferFence, mvkobjs.transferQ};
+		uctx transferCtx{mvkobjs, activeWorkerBelt, transferCmd, transferFence, mvkobjs.transferQ};
 
 		std::vector<texdata> model_textures;
 		std::vector<VkDescriptorImageInfo> imgInfos;
@@ -822,7 +822,7 @@ namespace model_manager {
 			if (st.pixels.empty())
 				continue;
 
-			texdata tex = rview::rvk::tex::upload_texture_async(transferCtx, st.pixels.data(), st.width, st.height);
+			texdata tex = rview::rvk::tex::utex(transferCtx, st.pixels.data(), st.width, st.height);
 			if (mvkobjs.transferQidx != mvkobjs.graphicsQidx) {
 				staging.imagesToAcquire.push_back(tex.img);
 			}
@@ -874,11 +874,10 @@ namespace model_manager {
 		}
 
 		GpuBuffer modelVbo{};
-		std::vector<uint8_t> contiguousVBO;
 
 		if (staging.strictAlignedTotalBytes > 0) {
-			vkvbo::init(mvkobjs, modelVbo, staging.strictAlignedTotalBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-			contiguousVBO.resize(staging.strictAlignedTotalBytes, 0);
+			vkvbo::init(
+				mvkobjs.alloc, modelVbo, staging.strictAlignedTotalBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 		}
 
 		std::vector<PrimitiveMetadata> finalPrimitives;
@@ -908,7 +907,7 @@ namespace model_manager {
 					size_t byteSize = prim.vertexBytes[slot].size();
 					size_t alignedSize = (byteSize + 255) & ~255;
 
-					std::memcpy(contiguousVBO.data() + currentBufferOffset, prim.vertexBytes[slot].data(), byteSize);
+					transferCtx.ubytes(modelVbo.buffer, currentBufferOffset, prim.vertexBytes[slot].data(), byteSize);
 					uint32_t bIdx = rview::core::globalBufferCounter.fetch_add(1, std::memory_order_relaxed);
 
 					bufferInfos.push_back({modelVbo.buffer, currentBufferOffset, byteSize});
@@ -952,25 +951,8 @@ namespace model_manager {
 			}
 		}
 
-		if (staging.strictAlignedTotalBytes > 0) {
-			size_t offset = 0;
-			size_t CHUNK_SIZE = 16 * 1024 * 1024;
-			while (offset < staging.strictAlignedTotalBytes) {
-				size_t bytesToWrite = std::min(staging.strictAlignedTotalBytes - offset, (size_t)transferCtx.belt->capacity);
-
-				VkDeviceSize beltOffset = transferCtx.safe_reserve(bytesToWrite);
-				std::memcpy(transferCtx.belt->mappedData + beltOffset, contiguousVBO.data() + offset, bytesToWrite);
-				vmaFlushAllocation(mvkobjs.alloc, transferCtx.belt->allocation, beltOffset, bytesToWrite);
-
-				VkBufferCopy copyRegion{beltOffset, offset, bytesToWrite};
-				vkCmdCopyBuffer(transferCtx.cmd, transferCtx.belt->buffer, modelVbo.buffer, 1, &copyRegion);
-
-				offset += bytesToWrite;
-			}
+		if (staging.strictAlignedTotalBytes > 0)
 			staging.buffersToAcquire.push_back(modelVbo.buffer);
-			contiguousVBO.clear();
-			contiguousVBO.shrink_to_fit();
-		}
 
 		std::vector<VkDescriptorBufferInfo> animBufferInfos;
 		std::vector<uint32_t> animBindlessIndices;
@@ -980,24 +962,9 @@ namespace model_manager {
 				size_t byteSize = pool.finalJointDQs.size() * sizeof(DualQuatScale);
 				size_t alignedSize = (byteSize + 255) & ~255;
 
-				vkvbo::init(mvkobjs, pool.bakedAnimVBO, alignedSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+				vkvbo::init(mvkobjs.alloc, pool.bakedAnimVBO, alignedSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 
-				size_t animOffset = 0;
-				const uint8_t* rawAnimData = reinterpret_cast<const uint8_t*>(pool.finalJointDQs.data());
-
-				while (animOffset < byteSize) {
-					size_t bytesToWrite = std::min(byteSize - animOffset, (size_t)transferCtx.belt->capacity);
-
-					VkDeviceSize beltOffset = transferCtx.safe_reserve(bytesToWrite);
-					std::memcpy(transferCtx.belt->mappedData + beltOffset, rawAnimData + animOffset, bytesToWrite);
-					vmaFlushAllocation(mvkobjs.alloc, transferCtx.belt->allocation, beltOffset, bytesToWrite);
-
-					VkBufferCopy copyRegion{beltOffset, animOffset, bytesToWrite};
-					vkCmdCopyBuffer(transferCtx.cmd, transferCtx.belt->buffer, pool.bakedAnimVBO.buffer, 1, &copyRegion);
-
-					animOffset += bytesToWrite;
-				}
-
+				transferCtx.ubytes(pool.bakedAnimVBO.buffer, 0, pool.finalJointDQs.data(), byteSize);
 				staging.buffersToAcquire.push_back(pool.bakedAnimVBO.buffer);
 
 				pool.bakedBindlessID = rview::core::globalBufferCounter.fetch_add(1, std::memory_order_relaxed);
@@ -1029,6 +996,17 @@ namespace model_manager {
 			dep.bufferMemoryBarrierCount = static_cast<uint32_t>(bufferReleases.size());
 			dep.pBufferMemoryBarriers = bufferReleases.data();
 			vkCmdPipelineBarrier2(transferCtx.cmd, &dep);
+		} else if (!staging.buffersToAcquire.empty()) {
+			VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+			b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+			b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+			b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+			b.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+
+			VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+			dep.memoryBarrierCount = 1;
+			dep.pMemoryBarriers = &b;
+			vkCmdPipelineBarrier2(transferCtx.cmd, &dep);
 		}
 
 		transferCtx.flush_and_reset();
@@ -1037,7 +1015,7 @@ namespace model_manager {
 		vkFreeCommandBuffers(mvkobjs.vkdevice.device, transferPool, 1, &transferCmd);
 		vkDestroyCommandPool(mvkobjs.vkdevice.device, transferPool, nullptr);
 
-		wpush(mvkobjs, activeWorkerBelt);
+		wpush(activeWorkerBelt);
 
 		if (!imgInfos.empty()) {
 			std::vector<VkWriteDescriptorSet> writes(imgInfos.size());
@@ -1050,7 +1028,6 @@ namespace model_manager {
 				writes[i].descriptorCount = 1;
 				writes[i].pImageInfo = &imgInfos[i];
 			}
-			std::lock_guard<std::shared_mutex> lock(*rview::core::mtx2);
 			vkUpdateDescriptorSets(mvkobjs.vkdevice.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 		}
 
@@ -1065,7 +1042,6 @@ namespace model_manager {
 				writes[i].descriptorCount = 1;
 				writes[i].pBufferInfo = &bufferInfos[i];
 			}
-			std::lock_guard<std::shared_mutex> lock(*rview::core::mtx2);
 			vkUpdateDescriptorSets(mvkobjs.vkdevice.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 		}
 
@@ -1080,7 +1056,6 @@ namespace model_manager {
 				writes[i].descriptorCount = 1;
 				writes[i].pBufferInfo = &animBufferInfos[i];
 			}
-			std::lock_guard<std::shared_mutex> lock(*rview::core::mtx2);
 			vkUpdateDescriptorSets(mvkobjs.vkdevice.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 		}
 
@@ -1164,7 +1139,7 @@ namespace model_manager {
 		return assignedModelID;
 	}
 
-	void upload_joint_matrices(rvkbucket& mvkobjs, uint32_t read_frame) {
+	void ujoints(rdev& mvkobjs, uint32_t read_frame) {
 		if (g_joint_final_matrices.empty() || g_joint_final_matrices[read_frame].empty())
 			return;
 
@@ -1196,7 +1171,7 @@ namespace model_manager {
 	}
 
 
-	void init_gpu_joint_buffers(rvkbucket& mvkobjs) {
+	void ijoints(rdev& mvkobjs) {
 		g_gpu_joint_buffers.resize(rview::core::MAX_FRAMES_IN_FLIGHT);
 
 		size_t bufferSize = rview::anim::maxjoints * sizeof(DualQuatScale);

@@ -506,23 +506,20 @@ if(NOT ANDROID)
 endif()
 
 if(NOT ANDROID)
-	target_compile_definitions(
-		box3d PRIVATE "$<$<OR:$<CONFIG:Distribution>,$<CONFIG:BleedingEdge>>:NDEBUG>")
-	target_compile_options(
-		box3d PRIVATE "$<$<OR:$<CONFIG:Distribution>,$<CONFIG:BleedingEdge>>:-O3>")
+	target_compile_definitions(box3d PRIVATE "$<$<OR:$<CONFIG:Distribution>,$<CONFIG:BleedingEdge>>:NDEBUG>")
+	target_compile_options(box3d PRIVATE "$<$<OR:$<CONFIG:Distribution>,$<CONFIG:BleedingEdge>>:-O3>")
 	add_library(
 		racesim
 		OBJECT
-			"${CMAKE_CURRENT_SOURCE_DIR}/client/race/track.cpp"
-			"${CMAKE_CURRENT_SOURCE_DIR}/client/race/tune.cpp"
-			"${CMAKE_CURRENT_SOURCE_DIR}/client/race/sim.cpp"
-			"${CMAKE_CURRENT_SOURCE_DIR}/client/race/car.cpp")
+			"${CMAKE_CURRENT_SOURCE_DIR}/client/race/track.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/client/race/tune.cpp"
+			"${CMAKE_CURRENT_SOURCE_DIR}/client/race/sim.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/client/race/car.cpp")
 	target_link_libraries(racesim PUBLIC box3d::box3d PRIVATE rview2_engine)
 	target_compile_options(racesim PRIVATE -ffp-contract=off)
 	add_executable(racetest "${CMAKE_CURRENT_SOURCE_DIR}/client/racetest/main.cpp")
 	target_compile_definitions(racetest PRIVATE SDL_MAIN_HANDLED)
 	target_link_libraries(racetest PRIVATE racesim rview2_engine)
-	add_executable(race "${CMAKE_CURRENT_SOURCE_DIR}/client/race/game.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/client/race/view.cpp")
+	add_executable(race "${CMAKE_CURRENT_SOURCE_DIR}/client/race/game.cpp"
+				"${CMAKE_CURRENT_SOURCE_DIR}/client/race/view.cpp")
 	target_compile_definitions(race PRIVATE SDL_MAIN_HANDLED)
 	target_link_libraries(race PRIVATE racesim rview2_engine rview2_main)
 endif()
