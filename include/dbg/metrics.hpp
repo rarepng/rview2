@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <utility>
 
 #ifndef RVIEW_METRICS
 #	define RVIEW_METRICS 1
@@ -46,7 +47,7 @@ enum struct mstage : uint8_t {
 };
 enum struct mmark : uint8_t { mainentry, initdone, firstframe, firstmodel, allboot, quit, joined, cleaned, count };
 enum struct mstep : uint8_t { queued, started, bakebegin, bakeend, parsed, committed, pushed, ended, spawned, count };
-enum struct mbench : uint8_t { none, boot, quit, count };
+enum struct mbench : uint8_t { none, boot, quit, drop, count };
 
 // names for the report, in enum order
 inline constexpr const char* mphasename[] = {"loading", "steady"};
@@ -55,7 +56,7 @@ inline constexpr const char* mstagename[] = {"fence",  "setup",	   "acquire", "e
 											 "record", "graph",	   "ui",	  "lockwait", "submit",	  "present",   "tail"};
 inline constexpr const char* mmarkname[] = {"mainentry", "initdone", "firstframe", "firstmodel", "allboot", "quit", "joined", "cleaned"};
 inline constexpr const char* mkindname[] = {"unknown", "general", "highonly", "main", "sim"};
-inline constexpr const char* mbenchname[] = {"none", "boot", "quit"};
+inline constexpr const char* mbenchname[] = {"none", "boot", "quit", "drop"};
 
 static_assert(sizeof(mphasename) / sizeof(mphasename[0]) == static_cast<uint32_t>(mphase::count));
 static_assert(sizeof(mstagename) / sizeof(mstagename[0]) == static_cast<uint32_t>(mstage::count));
@@ -249,6 +250,8 @@ struct metrics {
 	struct wrec {
 		uint64_t frame, work, interval;
 		uint64_t st[NST];
+		uint64_t abytes;
+		uint32_t aopen;
 		mphase phase;
 		bool quiet;
 	};
@@ -284,6 +287,14 @@ struct metrics {
 
 	std::atomic<uint64_t> uiticks{0};
 
+	std::atomic<uint32_t> gaopen{0};
+	std::atomic<uint64_t> ganum{0};
+	std::atomic<uint64_t> gabytes{0};
+	std::atomic<uint64_t> gamax{0};
+	std::atomic<uint64_t> gafresh{0};
+	uint64_t fabytes = 0;
+	uint32_t faopen = 0;
+
 	uint64_t freq = 0;
 	uint64_t nframes = 0;
 	uint32_t nworst = 0;
@@ -311,6 +322,7 @@ struct metrics {
 	mbench bmode = mbench::none;
 	double bsecs = 0.0;
 	bool bnc = false;
+	const char* bdir = nullptr;
 
 	double procms = -1.0;
 	uint64_t tmem = 0;
@@ -404,6 +416,8 @@ struct metrics {
 
 		closed = false;
 		st[static_cast<uint32_t>(mstage::ui)] += uiticks.exchange(0, std::memory_order_relaxed);
+		fabytes = gafresh.exchange(0, std::memory_order_relaxed);
+		faopen = gaopen.load(std::memory_order_relaxed);
 
 		const uint64_t t = mnow();
 		const bool first = nframes == 0;
@@ -471,7 +485,7 @@ struct metrics {
 			}
 		}
 
-		if (tmem == 0 || (t >= tmem && mms(t - tmem) >= 1000.0)) {
+		if (tmem == 0 || (t >= tmem && mms(t - tmem) >= 100.0)) {
 			tmem = t;
 			uint64_t ws = 0, priv = 0;
 
@@ -497,6 +511,24 @@ struct metrics {
 		vused = used;
 		vpeak = used > vpeak ? used : vpeak;
 		vbud = budget;
+	}
+
+	uint64_t gabegin() noexcept {
+		gaopen.fetch_add(1u, std::memory_order_relaxed);
+		return mnow();
+	}
+
+	void gaend(uint64_t t0, uint64_t bytes) noexcept {
+		const uint64_t d = mnow() - t0;
+		gaopen.fetch_sub(1u, std::memory_order_relaxed);
+		ganum.fetch_add(1u, std::memory_order_relaxed);
+		gabytes.fetch_add(bytes, std::memory_order_relaxed);
+		gafresh.fetch_add(bytes, std::memory_order_relaxed);
+
+		uint64_t m = gamax.load(std::memory_order_relaxed);
+
+		while (d > m && !gamax.compare_exchange_weak(m, d, std::memory_order_relaxed)) {
+		}
 	}
 
 	void stick(uint64_t work, uint64_t late) noexcept {
@@ -714,6 +746,7 @@ struct metrics {
 
 	void bargs(int argc, char** argv) noexcept {
 		bmode = mbench::none;
+		bdir = nullptr;
 		bsecs = 0.0;
 		bnc = false;
 
@@ -735,6 +768,11 @@ struct metrics {
 				} else if (std::strcmp(argv[i + 1], "quit") == 0) {
 					bmode = mbench::quit;
 					++i;
+				} else if (std::strcmp(argv[i + 1], "drop") == 0 && i + 2 < argc && argv[i + 2] && argv[i + 2][0] != '\0' &&
+						   std::strncmp(argv[i + 2], "--", 2) != 0) {
+					bmode = mbench::drop;
+					bdir = argv[i + 2];
+					i += 2;
 				}
 			} else if (std::strcmp(a, "--seconds") == 0 && i + 1 < argc && argv[i + 1]) {
 				char* end = nullptr;
@@ -753,11 +791,15 @@ struct metrics {
 		if (bmode == mbench::none)
 			bsecs = 0.0;
 		else if (!hassec)
-			bsecs = bmode == mbench::boot ? 10.0 : 2.0;
+			bsecs = bmode == mbench::boot ? 10.0 : (bmode == mbench::drop ? 5.0 : 2.0);
 	}
 
 	bool bnocap() const noexcept {
 		return bnc;
+	}
+
+	const char* bdrop() const noexcept {
+		return bdir;
 	}
 
 
@@ -765,7 +807,7 @@ struct metrics {
 		if (bmode == mbench::none)
 			return false;
 
-		const mmark m = bmode == mbench::boot ? mmark::allboot : mmark::firstframe;
+		const mmark m = bmode == mbench::quit ? mmark::firstframe : mmark::allboot;
 		const uint64_t t0 = marks[static_cast<uint32_t>(m)].load(std::memory_order_relaxed);
 
 		if (t0 == 0)
@@ -773,6 +815,25 @@ struct metrics {
 
 		const uint64_t now = mnow();
 		return now >= t0 && mms(now - t0) >= bsecs * 1000.0;
+	}
+
+	void bclear() noexcept {
+		pstat& p = ps[std::to_underlying(mphase::loading)];
+		p.work.clear();
+		p.interval.clear();
+		p.gpu.clear();
+
+		for (mhist& h : p.stage)
+			h.clear();
+
+		p.frames = 0;
+		p.quietframes = 0;
+		nworst = 0;
+		wlo = 0;
+		marks[std::to_underlying(mmark::allboot)].store(0, std::memory_order_relaxed);
+		ganum.store(0, std::memory_order_relaxed);
+		gabytes.store(0, std::memory_order_relaxed);
+		gamax.store(0, std::memory_order_relaxed);
 	}
 
 
@@ -797,6 +858,61 @@ struct metrics {
 			wcsv(f);
 			std::fclose(f);
 		}
+
+		if (bmode == mbench::drop)
+			bsum();
+	}
+
+	void bsum() const noexcept {
+		const uint32_t n = nloads.load(std::memory_order_relaxed);
+		uint64_t tq = UINT64_MAX;
+		uint64_t ts = 0;
+		uint32_t nspawn = 0;
+
+		for (uint32_t i = 0; i < n; ++i) {
+			const uint64_t q = loads[i].step[std::to_underlying(mstep::queued)].load(std::memory_order_relaxed);
+			const uint64_t s = loads[i].step[std::to_underlying(mstep::spawned)].load(std::memory_order_relaxed);
+			tq = q < tq ? q : tq;
+			ts = s > ts ? s : ts;
+			nspawn += s != 0 ? 1u : 0u;
+		}
+
+		const pstat& p = ps[std::to_underlying(mphase::loading)];
+		const wrec* w = nullptr;
+
+		for (uint32_t i = 0; i < nworst; ++i)
+			if (worst[i].phase == mphase::loading && (!w || worst[i].work > w->work))
+				w = &worst[i];
+
+		char stg[48] = "";
+
+		if (w) {
+			uint32_t top = 0;
+
+			for (uint32_t i = 1; i < NST; ++i)
+				if (w->st[i] > w->st[top])
+					top = i;
+
+			std::snprintf(stg, sizeof(stg), ", %s %.2f", mstagename[top], mms(w->st[top]));
+		}
+
+		SDL_Log("drop: %u of %u on screen after %.1f s | worst frame %.2f ms%s | longest gap %.2f ms | ram %.0f MB | card %.0f of %.0f MB"
+				" | %llu allocations, longest %.1f ms",
+				nspawn,
+				n,
+				nspawn ? mms(ts - tq) / 1000.0 : 0.0,
+				mms(w ? w->work : p.work.hi),
+				stg,
+				mms(p.interval.hi),
+				mmb(wpeak),
+				mmb(vpeak),
+				mmb(vbud),
+				static_cast<unsigned long long>(ganum.load(std::memory_order_relaxed)),
+				mms(gamax.load(std::memory_order_relaxed)));
+
+		for (uint32_t i = 0; i < n; ++i)
+			if (loads[i].step[std::to_underlying(mstep::spawned)].load(std::memory_order_relaxed) == 0)
+				SDL_Log("drop: missing %s", loads[i].name);
 	}
 
 	static uint32_t clamp32(uint64_t v) noexcept {
@@ -811,6 +927,8 @@ struct metrics {
 		w.interval = iv;
 		w.phase = ph;
 		w.quiet = fq;
+		w.abytes = fabytes;
+		w.aopen = faopen;
 
 		for (uint32_t k = 0; k < NST; ++k)
 			w.st[k] = st[k];
@@ -1026,7 +1144,17 @@ struct metrics {
 		wlsum(f, jobs, njob);
 		std::fprintf(f, ", \"visible_ms\": ");
 		wlsum(f, viss, nvis);
-		std::fprintf(f, " },\n");
+		std::fprintf(f, ", \"missing\": [");
+
+		for (uint32_t i = 0, k = 0; i < n; ++i) {
+			if (loads[i].step[std::to_underlying(mstep::spawned)].load(std::memory_order_relaxed) != 0)
+				continue;
+
+			std::fputs(k++ ? ", " : "", f);
+			wstr(f, loads[i].name);
+		}
+
+		std::fprintf(f, "] },\n");
 	}
 
 	static void wjhist(std::FILE* f, const mhist& h) noexcept {
@@ -1185,15 +1313,19 @@ struct metrics {
 		wnum(f, " \"last\": ", mmb(vused));
 		wnum(f, ", \"peak\": ", mmb(vpeak));
 		wnum(f, " }, \"vk_budget_mb\": ", mmb(vbud));
-		std::fprintf(f, " },\n");
+		std::fprintf(f, ", \"vk_alloc\": { \"n\": %llu", static_cast<unsigned long long>(ganum.load(std::memory_order_relaxed)));
+		wnum(f, ", \"mb\": ", mmb(gabytes.load(std::memory_order_relaxed)));
+		wms(f, ", \"max_ms\": ", mms(gamax.load(std::memory_order_relaxed)));
+		std::fprintf(f, " } },\n");
 	}
 
 	void wjson(std::FILE* f) const noexcept {
 		std::fprintf(f,
-					 "{\n  \"schema\": 6,\n  \"build\": { \"config\": \"%s\", \"demo\": %d },\n  \"bench\": { \"mode\": \"%s\"",
+					 "{\n  \"schema\": 7,\n  \"build\": { \"config\": \"%s\", \"demo\": %d },\n  \"bench\": { \"mode\": \"%s\", \"dir\": ",
 					 RVIEW_CONFIG,
 					 mdemo,
 					 mbenchname[static_cast<uint32_t>(bmode)]);
+		wstr(f, bdir ? bdir : "");
 		wnum(f, ", \"seconds\": ", bsecs);
 		std::fprintf(f, ", \"nocap\": %d },\n", bnc ? 1 : 0);
 		wtimeline(f);
@@ -1261,6 +1393,8 @@ struct metrics {
 						 w.quiet ? 1 : 0);
 			wms(f, ", \"work_ms\": ", mms(w.work));
 			wms(f, ", \"interval_ms\": ", mms(w.interval));
+			wnum(f, ", \"alloc_mb\": ", mmb(w.abytes));
+			std::fprintf(f, ", \"alloc_open\": %u", w.aopen);
 			std::fprintf(f, ", \"stages_ms\": {");
 
 
@@ -1358,6 +1492,14 @@ struct metrics {
 	bool bnocap() const noexcept {
 		return false;
 	}
+	const char* bdrop() const noexcept {
+		return nullptr;
+	}
+	void bclear() noexcept {}
+	uint64_t gabegin() noexcept {
+		return 0;
+	}
+	void gaend(uint64_t, uint64_t) noexcept {}
 	bool bquit() const noexcept {
 		return false;
 	}

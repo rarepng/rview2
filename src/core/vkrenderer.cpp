@@ -660,6 +660,12 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 
 	return n;
 }
+static VKAPI_ATTR VkResult VKAPI_CALL gmalloc(VkDevice dev, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* cb, VkDeviceMemory* mem) {
+	const uint64_t t0 = gm.gabegin();
+	const VkResult res = vkAllocateMemory(dev, info, cb, mem);
+	gm.gaend(t0, info->allocationSize);
+	return res;
+}
 bool vkrenderer::initvma(rdev& mvkobjs) {
 	VmaAllocatorCreateInfo allocinfo{};
 	allocinfo.vulkanApiVersion = rview::core::platform::is_android ? VK_API_VERSION_1_3 : VK_API_VERSION_1_4;
@@ -669,6 +675,7 @@ bool vkrenderer::initvma(rdev& mvkobjs) {
 	VmaVulkanFunctions vma_functions{};
 	vma_functions.vkGetInstanceProcAddr = mvkobjs.inst.fp_vkGetInstanceProcAddr;
 	vma_functions.vkGetDeviceProcAddr = mvkobjs.inst.fp_vkGetDeviceProcAddr;
+	vma_functions.vkAllocateMemory = gmalloc;
 	allocinfo.pVulkanFunctions = &vma_functions;
 	allocinfo.preferredLargeHeapBlockSize = 64ull << 20;
 
@@ -1537,7 +1544,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	static size_t faketick{0};
 	faketick++;
 	if (faketick % 2000 == 0)
-		jdump();
+		greaper.enqueue([]() noexcept { jdump(); });
 
 	if constexpr (W && rview::core::platform::is_android) {
 		if (!mvkobjs.surface || !mvkobjs.schain.swapchain) {
@@ -2387,7 +2394,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	{
 		const uint64_t now = mnow();
-		if (g_lastVmemSample == 0 || mms(now - g_lastVmemSample) >= 1000.0) {
+		if (g_lastVmemSample == 0 || mms(now - g_lastVmemSample) >= 100.0) {
 			g_lastVmemSample = now;
 			const VkPhysicalDeviceMemoryProperties* memprops = nullptr;
 			vmaGetMemoryProperties(mvkobjs.alloc, &memprops);
@@ -2398,6 +2405,8 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 				uint64_t sumbudget = 0;
 				const uint32_t heapCount = memprops->memoryHeapCount < VK_MAX_MEMORY_HEAPS ? memprops->memoryHeapCount : VK_MAX_MEMORY_HEAPS;
 				for (uint32_t i = 0; i < heapCount; ++i) {
+					if (!(memprops->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+						continue;
 					sumused += budgets[i].usage;
 					sumbudget += budgets[i].budget;
 				}

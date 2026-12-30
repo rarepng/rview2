@@ -58,10 +58,9 @@ class alignas(64) RenderGraph {
 	}
 
 	inline void execute() {
-		ZoneScoped;
 
 		for (uint32_t i = 0; i < pass_count; ++i) {
-			ZoneScopedN("pass");
+			// ZoneScopedN("pass");
 			passes[i].execute(passes[i].payload);
 		}
 	}
