@@ -316,67 +316,6 @@ namespace vkwind {
 		return true;
 	}
 
-	inline void frameupdate(rvkbucket& mvkobjs) {
-		if (mvkobjs.mshutdown)
-			return;
-
-		vkrenderer::initscene(mvkobjs);
-		vkrenderer::immediate_submit(mvkobjs, [&](VkCommandBuffer cbuffer) {
-			// nothing now
-		});
-
-		const double perf_freq = static_cast<double>(SDL_GetPerformanceFrequency());
-		uint64_t last_counter = SDL_GetPerformanceCounter();
-		double accumulator = 0.0;
-		const double fixed_dt = 1.0 / 60.0;
-		double target_fps = 144.0;
-		if (gm.bnocap())
-			target_fps = 0.0;
-		double target_frame_time = target_fps > 0.0 ? (1.0 / target_fps) : 0.0;
-
-		while (!mvkobjs.mshutdown) {
-			uint64_t current_counter = SDL_GetPerformanceCounter();
-			double dt = static_cast<double>(current_counter - last_counter) / perf_freq;
-			last_counter = current_counter;
-
-			if (dt > 0.25)
-				dt = 0.25;
-
-			accumulator += dt;
-
-			while (accumulator >= fixed_dt) {
-				accumulator -= fixed_dt;
-			}
-
-			if (!vkrenderer::draw<true>(mvkobjs)) {
-				break;
-			}
-
-			if (target_frame_time > 0.0) {
-				uint64_t frame_end = SDL_GetPerformanceCounter();
-				double elapsed_frame_time = static_cast<double>(frame_end - current_counter) / perf_freq;
-
-				while (elapsed_frame_time < target_frame_time) {
-					double remaining_time = target_frame_time - elapsed_frame_time;
-
-					if (remaining_time > 0.002) {
-						SDL_DelayNS(static_cast<Uint64>((remaining_time - 0.0015) * 1e9));
-					} else {
-						rview::core::cpu_relax();
-					}
-
-					frame_end = SDL_GetPerformanceCounter();
-					elapsed_frame_time = static_cast<double>(frame_end - current_counter) / perf_freq;
-				}
-			}
-
-			gjobs.msample();
-			gm.fend(gaiojobs.load(std::memory_order_relaxed) > 0 || !vkrenderer::g_commit_queue.empty());
-			if (gm.bquit())
-				mvkobjs.mshutdown = true;
-			FrameMark;
-		}
-	}
 
 	inline bool hinit(rvkbucket& mvkobjs, VkExtent2D ext) {
 		if (!SDL_Init(SDL_INIT_EVENTS))
@@ -409,14 +348,14 @@ namespace vkwind {
 		return true;
 	}
 
-	inline void hloop(rvkbucket& mvkobjs, uint32_t fps) {
+	template <bool W> inline void loop(rvkbucket& mvkobjs, uint32_t fps) {
 		vkrenderer::initscene(mvkobjs);
 
 		const bool cap = !gm.bnocap();
 		const uint64_t t0 = SDL_GetTicksNS();
 
 		while (!mvkobjs.mshutdown) {
-			if (!vkrenderer::draw<false>(mvkobjs)) {
+			if (!vkrenderer::draw<W>(mvkobjs)) {
 				break;
 			}
 

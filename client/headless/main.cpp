@@ -206,7 +206,7 @@ int main(int argc, char** argv) {
 
 	SDL_Tray* tray = mtray();
 
-	vkwind::hloop(mvk, ghcfg.fps);
+	vkwind::loop<false>(mvk, ghcfg.fps);
 
 	if (tray)
 		SDL_DestroyTray(tray);

@@ -38,7 +38,7 @@ int main(int c, char** v) {
 			SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[rview2] !!!!!!!! TEST SDL ERROR !!!!!!!!");
 			SDL_Log("\n [rview2] primed \n");
 		}
-		vkwind::frameupdate(*mvk);
+		vkwind::loop<true>(*mvk, 144);
 		vkwind::cleanup(*mvk);
 	} else {
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Critical Failure", "Could not find an appropriate device.", nullptr);
