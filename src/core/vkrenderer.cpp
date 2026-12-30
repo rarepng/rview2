@@ -65,9 +65,10 @@ void vkrenderer::immediate_submit(rvkbucket& mvkobjs, std::function<void(VkComma
 	VkFence tempFence;
 	vkCreateFence(mvkobjs.vkdevice.device, &fenceInfo, nullptr, &tempFence);
 
-	rview::core::mtx2->lock();
-	vkQueueSubmit(mvkobjs.graphicsQ, 1, &submitInfo, tempFence);
-	rview::core::mtx2->unlock();
+	{
+		std::lock_guard<std::mutex> lock(rview::core::gqmtx);
+		vkQueueSubmit(mvkobjs.graphicsQ, 1, &submitInfo, tempFence);
+	}
 
 	vkWaitForFences(mvkobjs.vkdevice.device, 1, &tempFence, VK_TRUE, UINT64_MAX);
 	vkDestroyFence(mvkobjs.vkdevice.device, tempFence, nullptr);
@@ -713,6 +714,8 @@ bool vkrenderer::getqueue(rvkbucket& mvkobjs) {
 		}
 	}
 
+	rview::core::tqmtx = mvkobjs.transferQ == mvkobjs.graphicsQ ? &rview::core::gqmtx : &rview::core::uqmtx;
+
 	SDL_Log("[rview2] uploads: queue family %u, graphics: %u", mvkobjs.transferQidx, mvkobjs.graphicsQidx);
 	return true;
 }
@@ -809,7 +812,15 @@ bool vkrenderer::recreateswapchain(rvkbucket& mvkobjs) {
 		return true;
 	}
 
-	vkDeviceWaitIdle(mvkobjs.vkdevice.device);
+	{
+		std::lock_guard<std::mutex> lock(rview::core::gqmtx);
+		vkQueueWaitIdle(mvkobjs.graphicsQ);
+
+		if (mvkobjs.presentQ != mvkobjs.graphicsQ) {
+			vkQueueWaitIdle(mvkobjs.presentQ);
+		}
+	}
+
 	vkDestroyImageView(mvkobjs.vkdevice.device, mvkobjs.rddepthimageview, nullptr);
 	vmaDestroyImage(mvkobjs.alloc, mvkobjs.rddepthimage, mvkobjs.rddepthimagealloc);
 
@@ -2332,9 +2343,13 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	{
 		gm.stage(mstage::lockwait);
-		std::lock_guard<std::shared_mutex> lock(*rview::core::mtx2);
-		gm.stage(mstage::submit);
-		auto res = vkQueueSubmit(mvkobjs.graphicsQ, 1, &submitinfo, mvkobjs.fencez.at(rview::core::currentFrame));
+		VkResult res;
+
+		{
+			std::lock_guard<std::mutex> lock(rview::core::gqmtx);
+			gm.stage(mstage::submit);
+			res = vkQueueSubmit(mvkobjs.graphicsQ, 1, &submitinfo, mvkobjs.fencez.at(rview::core::currentFrame));
+		}
 
 		//   vkQueueWaitIdle(mvkobjs.graphicsQ);
 		if (res != VK_SUCCESS) {
@@ -2367,20 +2382,14 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		presentinfo.pImageIndices = &imgidx;
 
 		gm.stage(mstage::lockwait);
-		auto start_lock = std::chrono::high_resolution_clock::now();
+		VkResult res;
 
-		rview::core::mtx2->lock();
-
-		auto end_lock = std::chrono::high_resolution_clock::now();
-		std::chrono::duration<double, std::milli> lock_time = end_lock - start_lock;
-
-		if (lock_time.count() > 5.0) {
-			std::cout << "MAIN THREAD BLOCKED FOR: " << lock_time.count() << " ms\n";
+		{
+			std::lock_guard<std::mutex> lock(rview::core::gqmtx);
+			gm.stage(mstage::present);
+			res = vkQueuePresentKHR(mvkobjs.presentQ, &presentinfo);
 		}
 
-		gm.stage(mstage::present);
-		const VkResult res = vkQueuePresentKHR(mvkobjs.presentQ, &presentinfo);
-		rview::core::mtx2->unlock();
 		gm.stage(mstage::tail);
 
 		if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR) {

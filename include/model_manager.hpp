@@ -1355,7 +1355,7 @@ namespace model_manager {
 			submitInfo.pCommandBuffers = &cmd;
 
 			{
-				std::lock_guard<std::shared_mutex> lock(*rview::core::mtx2);
+				std::lock_guard<std::mutex> lock(*rview::core::tqmtx);
 				vkQueueSubmit(mvkobjs.transferQ, 1, &submitInfo, chunkFence);
 			}
 			vkWaitForFences(mvkobjs.vkdevice.device, 1, &chunkFence, VK_TRUE, UINT64_MAX);
@@ -1498,7 +1498,7 @@ struct uctx {
 		submit.pCommandBuffers = &cmd;
 
 		{
-			std::lock_guard<std::shared_mutex> lock(*rview::core::mtx2);
+			std::lock_guard<std::mutex> lock(*rview::core::tqmtx);
 			vkQueueSubmit(targetQueue, 1, &submit, fence);
 		}
 

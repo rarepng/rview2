@@ -307,7 +307,9 @@ namespace rview {
 		inline VkPipeline globalcullpline = VK_NULL_HANDLE;
 		inline std::atomic<uint32_t> globalTextureCounter{4};
 		inline std::array<texdata, 1> exrtex{};
-		inline const std::shared_ptr<std::shared_mutex> mtx2{std::make_shared<std::shared_mutex>()};
+		inline std::mutex gqmtx;
+		inline std::mutex uqmtx;
+		inline std::mutex* tqmtx = &gqmtx;
 		struct DummyTexture {
 			VkImage image = VK_NULL_HANDLE;
 			VkDeviceMemory memory = VK_NULL_HANDLE;

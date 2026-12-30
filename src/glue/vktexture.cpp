@@ -275,9 +275,10 @@ namespace rview::rvk::tex {
 		vkCreateFence(rdata.vkdevice.device, &f_info, nullptr, &fence);
 
 		{
-			rview::core::mtx2->lock();
-			vkQueueSubmit(rdata.graphicsQ, 1, &submit, fence);
-			rview::core::mtx2->unlock();
+			{
+				std::lock_guard<std::mutex> lock(rview::core::gqmtx);
+				vkQueueSubmit(rdata.graphicsQ, 1, &submit, fence);
+			}
 		}
 
 		vkWaitForFences(rdata.vkdevice.device, 1, &fence, VK_TRUE, UINT64_MAX);
