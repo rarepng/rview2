@@ -412,7 +412,7 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 	if (!init_dummy_textures(mvkobjs, mvkobjs.cpools_graphics.at(0)))
 		return false;
 
-	if (!rview::rvk::tex::lenv(mvkobjs, rview::core::exrtex.at(0)))
+	if (!rview::rvk::tex::lenv(mvkobjs, mvkobjs.cbuffers_graphics.at(1).at(rview::core::currentFrame), rview::core::exrtex.at(0)))
 		return false;
 
 	vkDeviceWaitIdle(mvkobjs.vkdevice.device);
@@ -509,6 +509,9 @@ bool vkrenderer::initglobalmats(rdev& mvkobjs) {
 		mats[i].normalScale = 1.0f;
 		mats[i].roughnessFactor = 1.0f;
 		mats[i].metallicFactor = 0.0f;
+
+		mats[i].occlusionIdx = 0xFFFFFFFF;
+		mats[i].occlusionStrength = 1.0f;
 	}
 
 	for (uint32_t i = 0; i < rview::core::MAX_GLOBAL_MATERIALS; ++i) {

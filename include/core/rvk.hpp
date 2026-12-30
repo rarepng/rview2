@@ -158,6 +158,11 @@ struct alignas(16) MaterialData {
 
 	float thicknessFactor;
 	float envMapMaxLod;
+
+	uint32_t occlusionIdx;
+	float occlusionStrength;
+	uint32_t _pad0;
+	uint32_t _pad1;
 };
 
 struct texdata {

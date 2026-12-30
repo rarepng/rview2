@@ -39,7 +39,8 @@ namespace rview::rvk {
 }
 
 namespace rview::rvk::tex {
-	texdata utex(uctx& ctx, const uint8_t* pixels, int w, int h);
+	std::vector<VkFormat> image_formats(const fastgltf::Asset& model);
+	texdata utex(uctx& ctx, const uint8_t* pixels, int w, int h, VkFormat format);
 	[[nodiscard]] BatchResult
 	load_batch(rdev& rdata, std::vector<texdata>& out_textures, fastgltf::Asset& model, rview::rvk::TextureErrorCallback on_error = nullptr);
 
@@ -47,7 +48,7 @@ namespace rview::rvk::tex {
 
 	void init_descriptors(rdev& rdata);
 
-	bool lenv(rvkbucket& rdata, texdata& out_env_map);
+	bool lenv(rdev& rdata, VkCommandBuffer cmd, texdata& out_env_map);
 
 	static inline bool createlayout(rdev& objs, std::shared_ptr<VkDescriptorSetLayout> layout) {
 		if (*layout != VK_NULL_HANDLE)

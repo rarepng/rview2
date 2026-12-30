@@ -92,6 +92,10 @@ struct MaterialData {
   float clearcoatRoughnessFactor;
   float thicknessFactor;
   float envMapMaxLod;
+  uint occlusionIdx;
+  float occlusionStrength;
+  uint _pad0;
+  uint _pad1;
 };
 
 
@@ -232,18 +236,21 @@ float3 getNormalFromMap(float3 worldPos, float3 normal, float2 uv,
   float2 st2 = ddy(uv);
 
   float3 N = normalize(normal);
-  float3 T = normalize(Q1 * st2.y - Q2 * st1.y);
-  if (length(T) == 0)
-    T = cross(N, float3(0, 1, 0));
+  float3 T = Q1 * st2.y - Q2 * st1.y;
+  if (dot(T, T) == 0.0)
+    return N;
 
-  float3 B = -normalize(cross(N, T));
+  // negative where the UVs are mirrored
+  float s = (st1.x * st2.y - st2.x * st1.y) < 0.0 ? -1.0 : 1.0;
+  T = s * normalize(T);
+  float3 B = s * normalize(cross(N, T));
 
   float3x3 TBN = float3x3(T, B, N);
 
   return normalize(mul(tangentNormal, TBN));
 }
 float2 DirToUV(float3 dir) {
-  float2 uv = float2(atan2(dir.z, dir.x), asin(dir.y));
+  float2 uv = float2(atan2(dir.z, dir.x), asin(-dir.y));
   uv *= float2(0.1591, 0.3183);
   uv += 0.5;
   return uv;
@@ -684,14 +691,18 @@ float4 pxmain(PXin in) : SV_Target {
     discard;
 
   float occlusion = 1.0;
+
   if (mat.ormIdx < 0xAAAAAAAA) {
     float4 orm = tex[mat.ormIdx].Sample(in.uv);
-    occlusion = orm.r;
-    if (occlusion < 0.01)
-      occlusion = 1.0;
     perceptualRoughness = orm.g * perceptualRoughness;
     metallic = orm.b * metallic;
+
+    if (mat.occlusionIdx == mat.ormIdx)
+      occlusion = orm.r;
   }
+
+  if (mat.occlusionIdx != mat.ormIdx && mat.occlusionIdx < 0xAAAAAAAA)
+    occlusion = tex[mat.occlusionIdx].Sample(in.uv).r;
 
   perceptualRoughness = clamp(perceptualRoughness, MIN_ROUGHNESS, 1.0);
   metallic = clamp(metallic, 0.0, 1.0);
@@ -736,7 +747,7 @@ float4 pxmain(PXin in) : SV_Target {
   float3 color = getIBLContribution(pbrInputs, N, reflection, mat.envMapMaxLod);
 
   // ig occlusion gotta be done some other way idk about
-  color = lerp(color, color * occlusion, 1.0);
+  color = lerp(color, color * occlusion, mat.occlusionStrength);
 
   float3 emissive = mat.emissiveFactor;
   if (mat.emissiveIdx < 0xAAAAAAAA) {

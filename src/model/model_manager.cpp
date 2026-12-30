@@ -179,8 +179,12 @@ namespace model_manager {
 			sm.data.clearcoatIdx = 3;
 			sm.data.thicknessIdx = 1;
 
+			sm.data.occlusionIdx = 1;
+			sm.data.occlusionStrength = 1.0f;
+
 			if (mat.pbrData.baseColorTexture.has_value()) {
 				sm.localAlbedoImgIdx = asset.textures[mat.pbrData.baseColorTexture.value().textureIndex].imageIndex.value();
+				staging.textures[sm.localAlbedoImgIdx].format = VK_FORMAT_R8G8B8A8_SRGB;
 			}
 
 			if (mat.normalTexture.has_value()) {
@@ -193,6 +197,12 @@ namespace model_manager {
 
 			if (mat.emissiveTexture.has_value()) {
 				sm.localEmissiveImgIdx = asset.textures[mat.emissiveTexture.value().textureIndex].imageIndex.value();
+				staging.textures[sm.localEmissiveImgIdx].format = VK_FORMAT_R8G8B8A8_SRGB;
+			}
+
+			if (mat.occlusionTexture.has_value() && mat.occlusionTexture.value().texCoordIndex == 0) { // because only TEXCOORD00 for now T_T
+				sm.localOcclusionImgIdx = asset.textures[mat.occlusionTexture.value().textureIndex].imageIndex.value();
+				sm.data.occlusionStrength = mat.occlusionTexture.value().strength;
 			}
 
 			staging.materials.push_back(sm);
@@ -250,6 +260,7 @@ namespace model_manager {
 
 									if (!shadeTex["index"].get_uint64().get(texIdx)) {
 										sm.localShadeImgIdx = asset.textures[texIdx].imageIndex.value();
+										staging.textures[sm.localShadeImgIdx].format = VK_FORMAT_R8G8B8A8_SRGB;
 									}
 								}
 
@@ -329,7 +340,7 @@ namespace model_manager {
 				} else {
 					outPrim.meta.indexType = 3;
 
-					if (auto* posAttr = inPrim.findAttribute("POSITION")) {
+					if (auto posAttr = inPrim.findAttribute("POSITION"); posAttr != inPrim.attributes.end()) {
 						outPrim.meta.indexCount = static_cast<uint32_t>(asset.accessors[posAttr->accessorIndex].count);
 					}
 				}
@@ -439,7 +450,7 @@ namespace model_manager {
 				if (outPrim.meta.targetCount > 0) {
 					size_t vertexCount = 0;
 
-					if (auto* posAttr = inPrim.findAttribute("POSITION")) {
+					if (auto posAttr = inPrim.findAttribute("POSITION"); posAttr != inPrim.attributes.end()) {
 						vertexCount = asset.accessors[posAttr->accessorIndex].count;
 						outPrim.meta.vertexCount = static_cast<uint32_t>(vertexCount);
 					}
@@ -822,7 +833,7 @@ namespace model_manager {
 			if (st.pixels.empty())
 				continue;
 
-			texdata tex = rview::rvk::tex::utex(transferCtx, st.pixels.data(), st.width, st.height);
+			texdata tex = rview::rvk::tex::utex(transferCtx, st.pixels.data(), st.width, st.height, st.format);
 			if (mvkobjs.transferQidx != mvkobjs.graphicsQidx) {
 				staging.imagesToAcquire.push_back(tex.img);
 			}
@@ -857,10 +868,12 @@ namespace model_manager {
 				if (!rview::core::global_materials.free_slots.empty())
 					rview::core::global_materials.free_slots.pop();
 
-				sm.data.albedoIdx = (sm.localAlbedoImgIdx != 0xFFFFFFFF) ? uploadedTextureBindlessIDs[sm.localAlbedoImgIdx] : 1;
-				sm.data.normalIdx = (sm.localNormalImgIdx != 0xFFFFFFFF) ? uploadedTextureBindlessIDs[sm.localNormalImgIdx] : 2;
-				sm.data.ormIdx = (sm.localOrmImgIdx != 0xFFFFFFFF) ? uploadedTextureBindlessIDs[sm.localOrmImgIdx] : 1;
-				sm.data.emissiveIdx = (sm.localEmissiveImgIdx != 0xFFFFFFFF) ? uploadedTextureBindlessIDs[sm.localEmissiveImgIdx] : 3;
+				// is 0xFFFFFFFF the shader's job or my job?
+				sm.data.albedoIdx = (sm.localAlbedoImgIdx != 0xFFFFFFFF) ? uploadedTextureBindlessIDs[sm.localAlbedoImgIdx] : 0xFFFFFFFF;
+				sm.data.normalIdx = (sm.localNormalImgIdx != 0xFFFFFFFF) ? uploadedTextureBindlessIDs[sm.localNormalImgIdx] : 0xFFFFFFFF;
+				sm.data.ormIdx = (sm.localOrmImgIdx != 0xFFFFFFFF) ? uploadedTextureBindlessIDs[sm.localOrmImgIdx] : 0xFFFFFFFF;
+				sm.data.emissiveIdx = (sm.localEmissiveImgIdx != 0xFFFFFFFF) ? uploadedTextureBindlessIDs[sm.localEmissiveImgIdx] : 0xFFFFFFFF;
+				sm.data.occlusionIdx = (sm.localOcclusionImgIdx != 0xFFFFFFFF) ? uploadedTextureBindlessIDs[sm.localOcclusionImgIdx] : 0xFFFFFFFF;
 
 				if (sm.isMToon) {
 					sm.data.baseColorFactor *= glm::vec4(sm.mtoonShadeColorFactor, 1.0f);

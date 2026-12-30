@@ -599,10 +599,15 @@ namespace model_manager {
 		float clearcoatRoughnessFactor;
 		float thicknessFactor;
 		float envMapMaxLod;
+		uint32_t occlusionIdx;
+		float occlusionStrength;
+		uint32_t _pad0;
+		uint32_t _pad1;
 	};
 
 	struct StagingTexture {
 		size_t imageIndex;
+		VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
 		std::string name;
 		int width = 0;
 		int height = 0;
@@ -616,6 +621,7 @@ namespace model_manager {
 		uint32_t localNormalImgIdx = 0xFFFFFFFF;
 		uint32_t localOrmImgIdx = 0xFFFFFFFF;
 		uint32_t localEmissiveImgIdx = 0xFFFFFFFF;
+		uint32_t localOcclusionImgIdx = 0xFFFFFFFF;
 
 		bool isMToon = false;
 		glm::vec3 mtoonShadeColorFactor = glm::vec3(1.0f);

@@ -3,6 +3,9 @@
 #include <vk_mem_alloc.h>
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
+#include <algorithm>
+#include <bit>
+#include <inplace_vector>
 #include <vector>
 #include <iostream>
 #include <cstring>
@@ -19,14 +22,32 @@
 //todo: use the proper pools, descriptors, layouts and buffers
 //after fixing the intellisense problems caused by modules..
 namespace rview::rvk::tex {
-	texdata utex(uctx& ctx, const uint8_t* pixels, int w, int h) {
+	std::vector<VkFormat> image_formats(const fastgltf::Asset& model) {
+		std::vector<VkFormat> formats(model.images.size(), VK_FORMAT_R8G8B8A8_UNORM);
+
+		const auto mark_color = [&](const auto& slot) {
+			if (!slot.has_value())
+				return;
+			if (const auto& img = model.textures[slot->textureIndex].imageIndex; img.has_value())
+				formats[*img] = VK_FORMAT_R8G8B8A8_SRGB;
+		};
+
+		for (const auto& mat : model.materials) {
+			mark_color(mat.pbrData.baseColorTexture);
+			mark_color(mat.emissiveTexture);
+		}
+
+		return formats;
+	}
+
+	texdata utex(uctx& ctx, const uint8_t* pixels, int w, int h, VkFormat format) {
 		texdata out_tex{};
 		const VkDeviceSize rbytes = static_cast<VkDeviceSize>(w) * 4;
 		const VkDeviceSize rows = static_cast<VkDeviceSize>(h);
 
 		VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
 		imgInfo.imageType = VK_IMAGE_TYPE_2D;
-		imgInfo.format = VK_FORMAT_R8G8B8A8_SRGB;
+		imgInfo.format = format;
 		imgInfo.extent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
 		imgInfo.mipLevels = 1;
 		imgInfo.arrayLayers = 1;
@@ -93,16 +114,16 @@ namespace rview::rvk::tex {
 		VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
 		viewInfo.image = out_tex.img;
 		viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-		viewInfo.format = VK_FORMAT_R8G8B8A8_SRGB;
+		viewInfo.format = format;
 		viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 		vkCreateImageView(ctx.mvkobjs.vkdevice.device, &viewInfo, nullptr, &out_tex.imgview);
 
 		return out_tex;
 	}
-	[[nodiscard]] static VkImageCreateInfo make_image_info(uint32_t w, uint32_t h) noexcept {
+	[[nodiscard]] static VkImageCreateInfo make_image_info(uint32_t w, uint32_t h, VkFormat format) noexcept {
 		return VkImageCreateInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
 								 .imageType = VK_IMAGE_TYPE_2D,
-								 .format = VK_FORMAT_R8G8B8A8_SRGB,
+								 .format = format,
 								 .extent = {.width = w, .height = h, .depth = 1},
 								 .mipLevels = 1,
 								 .arrayLayers = 1,
@@ -118,6 +139,8 @@ namespace rview::rvk::tex {
 		out_textures.clear();
 
 		out_textures.resize(model.images.size());
+
+		const std::vector<VkFormat> formats = image_formats(model);
 
 		uint32_t graphicsQIndex = rdata.vkdevice.get_queue_index(vkb::QueueType::graphics).value();
 
@@ -193,7 +216,7 @@ namespace rview::rvk::tex {
 			}
 
 			VkDeviceSize size = w * h * 4;
-			auto info = make_image_info(w, h);
+			auto info = make_image_info(w, h, formats[i]);
 			VmaAllocationCreateInfo alloc_info = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
 			vmaCreateImage(rdata.alloc, &info, &alloc_info, &out_textures[i].img, &out_textures[i].alloc, nullptr);
 
@@ -235,7 +258,7 @@ namespace rview::rvk::tex {
 			VkImageViewCreateInfo v_info = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
 											.image = out_textures[i].img,
 											.viewType = VK_IMAGE_VIEW_TYPE_2D,
-											.format = VK_FORMAT_R8G8B8A8_SRGB,
+											.format = info.format,
 											.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
 			vkCreateImageView(rdata.vkdevice.device, &v_info, nullptr, &out_textures[i].imgview);
 
@@ -298,7 +321,17 @@ namespace rview::rvk::tex {
 		return true;
 	}
 
-	bool lenv(rvkbucket& rdata, texdata& out_env_map) {
+	static uint32_t prgbe(const float* p) noexcept {
+		const auto clip = [](float c) { return std::clamp(c, 0.0f, 65408.0f); };
+		const float r = clip(p[0]), g = clip(p[1]), b = clip(p[2]);
+		const float m = std::max(std::max(r, g), std::max(b, 0x1p-16f));
+		const uint32_t e = (std::bit_cast<uint32_t>(m) + 0x4000u) >> 23;
+		const float s = std::bit_cast<float>(0x83000000u - (e << 23));
+		const auto q = [s](float c) { return static_cast<uint32_t>(c * s + 0.5f); };
+		return (e - 111u) << 27 | q(b) << 18 | q(g) << 9 | q(r);
+	}
+
+	bool lenv(rdev& rdata, VkCommandBuffer cmd, texdata& out_env_map) {
 
 		int w, h, channels;
 		const char* targetPath = "resources/bg.hdr";
@@ -314,7 +347,7 @@ namespace rview::rvk::tex {
 			return false;
 		}
 
-		float* pixels = stbi_loadf_from_memory(static_cast<const stbi_uc*>(fileData), static_cast<int>(fileSize), &w, &h, &channels, 4);
+		float* pixels = stbi_loadf_from_memory(static_cast<const stbi_uc*>(fileData), static_cast<int>(fileSize), &w, &h, &channels, 3);
 
 		SDL_free(fileData);
 
@@ -327,17 +360,24 @@ namespace rview::rvk::tex {
 
 		uint32_t mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(w, h)))) + 1;
 		rview::core::hdrmiplod = mipLevels;
-		VkDeviceSize imageSize = w * h * 4 * sizeof(float);
+
+		VkDeviceSize imageSize = 0;
+		std::inplace_vector<VkBufferImageCopy, 16> copies;
+		for (uint32_t i = 0; i < mipLevels; i++) {
+			const uint32_t mw = std::max((uint32_t)w >> i, 1u), mh = std::max((uint32_t)h >> i, 1u);
+			copies.push_back({.bufferOffset = imageSize, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1}, .imageExtent = {mw, mh, 1}});
+			imageSize += VkDeviceSize{mw} * mh * sizeof(uint32_t);
+		}
 
 		VkImageCreateInfo imageInfo{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
 									.imageType = VK_IMAGE_TYPE_2D,
-									.format = VK_FORMAT_R32G32B32A32_SFLOAT,
+									.format = VK_FORMAT_E5B9G9R9_UFLOAT_PACK32,
 									.extent = {(uint32_t)w, (uint32_t)h, 1},
 									.mipLevels = mipLevels,
 									.arrayLayers = 1,
 									.samples = VK_SAMPLE_COUNT_1_BIT,
 									.tiling = VK_IMAGE_TILING_OPTIMAL,
-									.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+									.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
 									.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
 
 		VmaAllocationCreateInfo alloc_info = {.usage = VMA_MEMORY_USAGE_GPU_ONLY};
@@ -345,18 +385,34 @@ namespace rview::rvk::tex {
 
 		VkBuffer stage_buf;
 		VmaAllocation stage_alloc;
+		VmaAllocationInfo smem;
 		VkBufferCreateInfo stage_info = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = imageSize, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT};
-		VmaAllocationCreateInfo stage_alloc_info = {.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, .usage = VMA_MEMORY_USAGE_AUTO};
-		vmaCreateBuffer(rdata.alloc, &stage_info, &stage_alloc_info, &stage_buf, &stage_alloc, nullptr);
+		VmaAllocationCreateInfo stage_alloc_info = {.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+															 VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
+													.usage = VMA_MEMORY_USAGE_AUTO};
+		vmaCreateBuffer(rdata.alloc, &stage_info, &stage_alloc_info, &stage_buf, &stage_alloc, &smem);
 
-		void* data;
-		vmaMapMemory(rdata.alloc, stage_alloc, &data);
-		std::memcpy(data, pixels, static_cast<size_t>(imageSize));
-		vmaUnmapMemory(rdata.alloc, stage_alloc);
+		uint32_t* dst = static_cast<uint32_t*>(smem.pMappedData);
+		for (const VkBufferImageCopy& lvl : copies) {
+			const size_t mw = lvl.imageExtent.width, mh = lvl.imageExtent.height;
+			for (size_t i = 0; i < mw * mh; i++)
+				dst[i] = prgbe(pixels + i * 3);
+			dst += mw * mh;
+
+			const size_t nw = std::max(mw / 2, 1uz), nh = std::max(mh / 2, 1uz);
+			const size_t sx = mw > 1 ? 3uz : 0uz, sy = mh > 1 ? mw * 3 : 0uz;
+			float* out = pixels;
+			for (size_t y = 0; y < nh; y++)
+				for (size_t x = 0; x < nw; x++, out += 3) {
+					const float* in = pixels + (y * mw + x) * 6;
+					template for (constexpr size_t c : {0uz, 1uz, 2uz}) {
+						out[c] = (in[c] + in[sx + c] + in[sy + c] + in[sx + sy + c]) * 0.25f;
+					}
+				}
+		}
+		vmaFlushAllocation(rdata.alloc, stage_alloc, 0, VK_WHOLE_SIZE);
 		stbi_image_free(pixels);
 
-
-		VkCommandBuffer cmd = rdata.cbuffers_graphics.at(1).at(rview::core::currentFrame);
 		VkCommandBufferBeginInfo begin_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
 											   .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
 		vkBeginCommandBuffer(cmd, &begin_info);
@@ -370,47 +426,7 @@ namespace rview::rvk::tex {
 										 .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1}};
 		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier0);
 
-		VkBufferImageCopy copyRegion = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {(uint32_t)w, (uint32_t)h, 1}};
-		vkCmdCopyBufferToImage(cmd, stage_buf, out_env_map.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
-
-		int32_t mipW = w;
-		int32_t mipH = h;
-
-		for (uint32_t i = 1; i < mipLevels; i++) {
-			VkImageMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-											.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-											.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
-											.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-											.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-											.image = out_env_map.img,
-											.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, i - 1, 1, 0, 1}};
-			vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-			VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i - 1, 0, 1},
-								.srcOffsets = {{0, 0, 0}, {mipW, mipH, 1}},
-								.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1},
-								.dstOffsets = {{0, 0, 0}, {mipW > 1 ? mipW / 2 : 1, mipH > 1 ? mipH / 2 : 1, 1}}};
-			vkCmdBlitImage(cmd,
-						   out_env_map.img,
-						   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-						   out_env_map.img,
-						   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-						   1,
-						   &blit,
-						   VK_FILTER_LINEAR);
-
-			barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-			barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-			barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-			barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-			vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-
-			if (mipW > 1)
-				mipW /= 2;
-
-			if (mipH > 1)
-				mipH /= 2;
-		}
+		vkCmdCopyBufferToImage(cmd, stage_buf, out_env_map.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, mipLevels, copies.data());
 
 		VkImageMemoryBarrier barrierLast = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
 											.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -418,7 +434,7 @@ namespace rview::rvk::tex {
 											.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 											.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 											.image = out_env_map.img,
-											.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mipLevels - 1, 1, 0, 1}};
+											.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1}};
 		vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrierLast);
 
 		vkEndCommandBuffer(cmd);
@@ -428,11 +444,7 @@ namespace rview::rvk::tex {
 		VkFenceCreateInfo f_info = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
 		vkCreateFence(rdata.vkdevice.device, &f_info, nullptr, &fence);
 
-		{
-			rview::core::mtx2->lock();
-			vkQueueSubmit(rdata.graphicsQ, 1, &submit, fence);
-			rview::core::mtx2->unlock();
-		}
+		vkQueueSubmit(rdata.graphicsQ, 1, &submit, fence);
 		vkWaitForFences(rdata.vkdevice.device, 1, &fence, VK_TRUE, UINT64_MAX);
 		vkDestroyFence(rdata.vkdevice.device, fence, nullptr);
 		vmaDestroyBuffer(rdata.alloc, stage_buf, stage_alloc);
@@ -440,7 +452,7 @@ namespace rview::rvk::tex {
 		VkImageViewCreateInfo v_info = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
 										.image = out_env_map.img,
 										.viewType = VK_IMAGE_VIEW_TYPE_2D,
-										.format = VK_FORMAT_R32G32B32A32_SFLOAT,
+										.format = VK_FORMAT_E5B9G9R9_UFLOAT_PACK32,
 										.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1}};
 		vkCreateImageView(rdata.vkdevice.device, &v_info, nullptr, &out_env_map.imgview);
 
