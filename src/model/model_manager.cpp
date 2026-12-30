@@ -1152,7 +1152,7 @@ namespace model_manager {
 		return assignedModelID;
 	}
 
-	void ujoints(rdev& mvkobjs, uint32_t read_frame) {
+	void ujoints(VmaAllocator alloc, uint32_t read_frame) {
 		if (g_joint_final_matrices.empty() || g_joint_final_matrices[read_frame].empty())
 			return;
 
@@ -1172,15 +1172,11 @@ namespace model_manager {
 			return;
 		}
 
-		void* mappedData;
-		vmaMapMemory(mvkobjs.alloc, g_gpu_joint_buffers[gpu_frame_idx].alloc, &mappedData);
-
-		uint8_t* destPtr = static_cast<uint8_t*>(mappedData) + safeBlockOffsetBytes;
+		uint8_t* destPtr = static_cast<uint8_t*>(g_gpu_joint_buffers[gpu_frame_idx].mapped) + safeBlockOffsetBytes;
 
 		std::memcpy(destPtr, g_joint_final_matrices[read_frame].data(), upload_bytes);
 
-		vmaFlushAllocation(mvkobjs.alloc, g_gpu_joint_buffers[gpu_frame_idx].alloc, safeBlockOffsetBytes, upload_bytes);
-		vmaUnmapMemory(mvkobjs.alloc, g_gpu_joint_buffers[gpu_frame_idx].alloc);
+		vmaFlushAllocation(alloc, g_gpu_joint_buffers[gpu_frame_idx].alloc, safeBlockOffsetBytes, upload_bytes);
 	}
 
 
@@ -1200,25 +1196,12 @@ namespace model_manager {
 		size_t safeBlockBytes = MAX_SAFE_JOINTS * sizeof(DualQuatScale);
 
 		for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
-			VkBufferCreateInfo binfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-			binfo.size = bufferSize;
-			binfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-
-			VmaAllocationCreateInfo vmaallocinfo{};
-			vmaallocinfo.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-			vmaallocinfo.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-			VmaAllocationInfo allocInfo;
-
-			if (vmaCreateBuffer(mvkobjs.alloc, &binfo, &vmaallocinfo, &g_gpu_joint_buffers[i].buffer, &g_gpu_joint_buffers[i].alloc, &allocInfo) !=
-				VK_SUCCESS) {
+			if (!vkvbo::minit(mvkobjs.alloc, g_gpu_joint_buffers[i], bufferSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
 				std::cerr << "Fatal: Failed to allocate GPU joint buffer!\n";
 				return;
 			}
 
-			g_gpu_joint_buffers[i].size = bufferSize;
-
-			std::memcpy(allocInfo.pMappedData, safeBlock.data(), safeBlockBytes);
+			std::memcpy(g_gpu_joint_buffers[i].mapped, safeBlock.data(), safeBlockBytes);
 			vmaFlushAllocation(mvkobjs.alloc, g_gpu_joint_buffers[i].alloc, 0, safeBlockBytes);
 
 			VkDescriptorBufferInfo ssboInfo{g_gpu_joint_buffers[i].buffer, 0, VK_WHOLE_SIZE};

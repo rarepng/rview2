@@ -328,6 +328,7 @@ namespace model_manager {
 		std::array<AnimPoolData, MAX_POOLS> pools;
 		std::array<std::atomic<uint16_t>, MAX_POOLS> generations;
 		std::array<std::atomic<bool>, MAX_POOLS> is_active;
+		std::array<std::atomic<uint64_t>, MAX_POOLS / 64> live{};
 		lfmpmc<uint32_t, MAX_POOLS> free_indices;
 		std::atomic<uint32_t> active_count{1};
 		lfmpmc<uint32_t, MAX_POOLS> unnamed;
@@ -387,9 +388,11 @@ namespace model_manager {
 				return FALLBACK_POOL_HANDLE;
 			}
 
-			uint32_t jointOffset = jointAlloc.allocate(data.jointCount);
+			uint32_t jointOffset = UNIVERSAL_SAFE_JOINT_OFFSET;
 
-			if (data.domain == ExecutionDomain::CPU_BAKED || data.retainCpuData || (data.pipelineFlags & ANIM_FLAG_CPU_BAKED) != 0) {
+			if (data.pipelineFlags != ANIM_FLAG_GPU_BAKED || data.retainCpuData) {
+				jointOffset = jointAlloc.allocate(data.jointCount);
+
 				if (jointOffset == 0xFFFFFFFF) {
 					free_indices.push(index);
 					return FALLBACK_POOL_HANDLE;
@@ -402,6 +405,7 @@ namespace model_manager {
 
 			pools[index] = std::move(data);
 			is_active[index].store(true, std::memory_order_release);
+			live[index / 64].fetch_or(uint64_t{1} << (index % 64), std::memory_order_release);
 			active_count.fetch_add(1, std::memory_order_relaxed);
 
 			unnamed.push(handle);
@@ -471,6 +475,11 @@ namespace model_manager {
 				pool.condemned = false;
 
 				is_active[index].store(false, std::memory_order_release);
+				live[index / 64].fetch_and(~(uint64_t{1} << (index % 64)), std::memory_order_release);
+
+				for (auto& copied : g_pool_copied)
+					copied[index] = 0;
+
 				generations[index].fetch_add(1, std::memory_order_acq_rel);
 				active_count.fetch_sub(1, std::memory_order_relaxed);
 
@@ -674,7 +683,7 @@ namespace model_manager {
 	uint32_t cmodel(rdev& mvkobjs, StagingModelData& staging, std::vector<uint32_t>& uploadedTextureBindlessIDs);
 
 
-	void ujoints(rdev& mvkobjs, uint32_t read_frame);
+	void ujoints(VmaAllocator alloc, uint32_t read_frame);
 
 
 	struct Entity {
@@ -1179,96 +1188,86 @@ namespace model_manager {
 	inline void djobs(float deltaTime, uint32_t write_frame) {
 		ZoneScoped;
 
-		if (g_animPoolRegistry.get_active_count() <= 1)
+		if (g_animPoolRegistry.get_active_count() <= 1) {
+			g_cpu_baked_pools = 0;
 			return;
+		}
 
 
+
+		std::array<uint64_t, AnimPoolRegistry::MAX_POOLS / 64> lcopy;
+		size_t room = 0;
+
+		for (auto w = 0uz; w < lcopy.size(); ++w) {
+			lcopy[w] = g_animPoolRegistry.live[w].load(std::memory_order_acquire);
+			room += std::popcount(lcopy[w]);
+		}
 
 		tlarena& arena = g_anim_arenas[write_frame];
 		arena.reset();
 
-		constexpr uint8_t MAX_FLAGS = 64;
-		uint32_t* buckets[MAX_FLAGS] = {nullptr};
-		uint32_t bucket_counts[MAX_FLAGS] = {0};
-
-		struct entry {
-			uint32_t pool;
-			uint32_t flag;
-		};
-
-		auto* entries = static_cast<entry*>(arena.allocate(MAX_ANIM_POOLS * sizeof(entry), alignof(entry)));
-		uint32_t entry_count = 0;
+		uint32_t* clist = arena.alloc_span<uint32_t>(room).data();
+		uint32_t* glist = arena.alloc_span<uint32_t>(room).data();
+		uint32_t ccount = 0;
+		uint32_t gcount = 0;
 		uint32_t cpu_baked = 0;
 
-		g_pool_copied[write_frame].fill(0);
+		auto& copied = g_pool_copied[write_frame];
 
-		for (uint32_t p = 1; p < AnimPoolRegistry::MAX_POOLS; ++p) {
-			if (!g_animPoolRegistry.is_active[p].load(std::memory_order_acquire))
-				continue;
+		for (auto w = 0uz; w < lcopy.size(); ++w) {
+			for (uint64_t bits = lcopy[w]; bits != 0; bits &= bits - 1) {
+				const uint32_t p = static_cast<uint32_t>(w * 64 + std::countr_zero(bits));
+				const AnimPoolData& pool = g_animPoolRegistry.pools[p];
 
-			AnimPoolData& pool = g_animPoolRegistry.pools[p];
+				copied[p] = 0;
 
-			if (pool.frameCount == 0)
-				continue;
+				if (pool.frameCount == 0)
+					continue;
 
-			uint8_t flagMask = static_cast<uint8_t>(pool.pipelineFlags);
+				if (pool.pipelineFlags == ANIM_FLAG_GPU_BAKED) {
+					glist[gcount++] = p;
+				} else if (pool.pipelineFlags == ANIM_FLAG_CPU_BAKED) {
+					++cpu_baked;
 
-			if (flagMask == ANIM_FLAG_CPU_BAKED) {
-				++cpu_baked;
-
-				if (g_pool_used_valid && !g_pool_used[p]) {
-
-
-					flagMask = ANIM_FLAG_GPU_BAKED;
-				} else {
-					g_pool_copied[write_frame][p] = 1;
+					if (g_pool_used_valid && !g_pool_used[p]) {
+						glist[gcount++] = p;
+					} else {
+						copied[p] = 1;
+						clist[ccount++] = p;
+					}
 				}
-			}
-
-			if (flagMask < MAX_FLAGS) {
-				entries[entry_count++] = {p, flagMask};
-				++bucket_counts[flagMask];
 			}
 		}
 
 		g_cpu_baked_pools = cpu_baked;
 
-		if (entry_count == 0)
-			return;
-
-
-		for (uint8_t i = 0; i < MAX_FLAGS; ++i) {
-			if (bucket_counts[i] > 0) {
-				buckets[i] = static_cast<uint32_t*>(arena.allocate(bucket_counts[i] * sizeof(uint32_t), alignof(uint32_t)));
-				bucket_counts[i] = 0;
-			}
-		}
-
-		for (uint32_t e = 0; e < entry_count; ++e) {
-			buckets[entries[e].flag][bucket_counts[entries[e].flag]++] = entries[e].pool;
-		}
-
 		g_anim_jobs_pending[write_frame].store(0, std::memory_order_relaxed);
 
 		// i just dont know which is better until i write my custom allocator
 
-		auto dispatchDomain = [&](uint8_t flag, auto func) {
-			if (bucket_counts[flag] > 0) {
-				g_anim_jobs_pending[write_frame].fetch_add(1, std::memory_order_relaxed);
-				auto* bucket = buckets[flag];
-				auto count = bucket_counts[flag];
-				const uint64_t tq = mnow();
-				gjobs.enqueue([bucket, count, deltaTime, write_frame, func, tq]() noexcept {
-					const uint64_t t0 = mnow();
-					func(bucket, count, deltaTime, write_frame);
-					gm.janim(t0 - tq, mnow() - t0);
-					g_anim_jobs_pending[write_frame].fetch_sub(1, std::memory_order_release);
-				});
+		auto dispatchDomain = [&]<uint8_t Flags, uint32_t Limit>(const uint32_t* list, uint32_t count) {
+			if (count == 0)
+				return;
+
+			if (count <= Limit) {
+				const uint64_t t0 = mnow();
+				ProcessPoolChunk<Flags>(list, count, deltaTime, write_frame);
+				gm.janim(0, mnow() - t0);
+				return;
 			}
+
+			g_anim_jobs_pending[write_frame].fetch_add(1, std::memory_order_relaxed);
+			const uint64_t tq = mnow();
+			gjobs.enqueue([list, count, deltaTime, write_frame, tq]() noexcept {
+				const uint64_t t0 = mnow();
+				ProcessPoolChunk<Flags>(list, count, deltaTime, write_frame);
+				gm.janim(t0 - tq, mnow() - t0);
+				g_anim_jobs_pending[write_frame].fetch_sub(1, std::memory_order_release);
+			});
 		};
 
-		dispatchDomain(ANIM_FLAG_CPU_BAKED, ProcessPoolChunk<ANIM_FLAG_CPU_BAKED>);
-		dispatchDomain(ANIM_FLAG_GPU_BAKED, ProcessPoolChunk<ANIM_FLAG_GPU_BAKED>);
+		dispatchDomain.operator()<ANIM_FLAG_CPU_BAKED, 16>(clist, ccount);
+		dispatchDomain.operator()<ANIM_FLAG_GPU_BAKED, 1024>(glist, gcount);
 	}
 
 	struct PoolPurgeReq {

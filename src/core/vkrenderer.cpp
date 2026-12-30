@@ -1864,6 +1864,17 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 				if (bakeBatch->size() == BAKE_BATCH)
 					flushBakeBatch();
 			} else if (migReq.targetDomain == model_manager::ExecutionDomain::CPU_BAKED && pool->bakedAnimVBO.buffer != VK_NULL_HANDLE) {
+				if (pool->globalJointOffset < model_manager::MAX_SAFE_JOINTS) {
+					const uint32_t jointOffset = model_manager::g_animPoolRegistry.jointAlloc.allocate(pool->jointCount);
+
+					if (jointOffset == 0xFFFFFFFF)
+						continue;
+
+					pool->globalJointOffset = jointOffset;
+				}
+
+				++model_manager::g_cpu_baked_pools;
+
 				vkrenderer::CondemnedAsset deadAsset;
 				deadAsset.vbo = pool->bakedAnimVBO;
 				deadAsset.bindlessID = pool->bakedBindlessID;
@@ -1940,8 +1951,30 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 			{ vkUpdateDescriptorSets(mvkobjs.vkdevice.device, 1, &write, 0, nullptr); }
 
+			if (mvkobjs.transferQidx != mvkobjs.graphicsQidx) {
+				VkBufferMemoryBarrier2 abarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+				abarrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+				abarrier.srcAccessMask = VK_ACCESS_2_NONE;
+				abarrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+				abarrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
+				abarrier.srcQueueFamilyIndex = mvkobjs.transferQidx;
+				abarrier.dstQueueFamilyIndex = mvkobjs.graphicsQidx;
+				abarrier.buffer = pool->bakedAnimVBO.buffer;
+				abarrier.offset = 0;
+				abarrier.size = VK_WHOLE_SIZE;
+
+				VkDependencyInfo dinfo{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+				dinfo.bufferMemoryBarrierCount = 1;
+				dinfo.pBufferMemoryBarriers = &abarrier;
+
+				vkCmdPipelineBarrier2(c, &dinfo);
+			}
+
 			if (!pool->finalJointDQs.empty())
 				model_manager::reap(std::move(pool->finalJointDQs));
+
+			model_manager::g_animPoolRegistry.jointAlloc.free(pool->globalJointOffset, pool->jointCount);
+			pool->globalJointOffset = model_manager::UNIVERSAL_SAFE_JOINT_OFFSET;
 
 			pool->pipelineFlags = model_manager::ANIM_FLAG_GPU_BAKED;
 			pool->domain = model_manager::ExecutionDomain::GPU_BAKED;
@@ -1959,7 +1992,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		model_manager::CatchUpPools(read_frame);
 		model_manager::uattachments();
 		model_manager::reval(read_frame);
-		model_manager::ujoints(mvkobjs, read_frame);
+		model_manager::ujoints(mvkobjs.alloc, read_frame);
 	}
 
 	gm.stage(mstage::dispatch);
