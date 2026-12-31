@@ -471,7 +471,7 @@ namespace race {
 					SDL_Log("race: loading the models stopped: %s", e.what());
 				}
 			},
-			jprio::low);
+			jprio::load);
 	}
 
 	void vframe(rvkbucket& mvkobjs, const snap& s, float alpha, const vcfg& c, float dt) noexcept {

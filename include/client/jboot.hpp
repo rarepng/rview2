@@ -70,7 +70,7 @@ namespace client {
 							std::cerr << "Failed to load " << fname << ": " << e.what() << "\n";
 						}
 					},
-					jprio::low);
+					jprio::load);
 			}
 
 			return; // will skip boot.json for nows
@@ -185,7 +185,7 @@ namespace client {
 						std::cerr << "Failed to load " << fname << ": " << e.what() << "\n";
 					}
 				},
-				jprio::low);
+				jprio::load);
 		}
 	}
 }

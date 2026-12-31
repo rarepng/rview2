@@ -352,7 +352,7 @@ namespace {
 				}
 				gm.lstep(mstep::pushed);
 			},
-			jprio::low);
+			jprio::load);
 	}
 }
 

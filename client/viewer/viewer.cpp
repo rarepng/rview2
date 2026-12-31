@@ -114,7 +114,7 @@ static void vdrop(rvkbucket& mvkobjs, std::string_view path, const glm::vec3& po
 				model_manager::g_progress_queue.push({currentDropID, model_manager::ParseStep::cancelled});
 			}
 		},
-		jprio::low);
+		jprio::load);
 }
 
 static void vbench(rvkbucket& mvkobjs) {
