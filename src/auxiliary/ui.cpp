@@ -384,6 +384,9 @@ void ui::createdbgframe(rvkbucket& renderData) {
 			ImGui::Text("Name: %s", pool->name.c_str());
 			ImGui::Text("Duration: %.2fs", pool->duration);
 			ImGui::Text("Frames: %u @ %.1f Hz", pool->frameCount, pool->sampleRate);
+			ImGui::Text("On the card: %s", model_manager::pslot(*pool) != 0xFFFFFFFF ? "yes" : "no");
+			if (bool pin = std::ranges::contains(model_manager::g_pinned, selected_manager_pool); ImGui::Checkbox("Keep on the card", &pin))
+				model_manager::ppin(selected_manager_pool, pin);
 			ImGui::Text("Skeleton Signature: %llu", (unsigned long long)pool->skeletonSignature);
 
 			ImGui::SeparatorText("Execution Domain");
@@ -427,6 +430,7 @@ void ui::createdbgframe(rvkbucket& renderData) {
 				clonedPool.name = pool->name + " (Copy)";
 				clonedPool.duration = pool->duration;
 				clonedPool.sampleRate = pool->sampleRate;
+				clonedPool.ckey = pool->ckey;
 
 				clonedPool.pipelineFlags = model_manager::ANIM_FLAG_GPU_BAKED;
 				clonedPool.domain = model_manager::ExecutionDomain::GPU_BAKED;

@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstring>
 #include <dbg/metrics.hpp>
+#include <SDL3/SDL_iostream.h>
 
 enum struct AnimMode : uint8_t { Baked = 0, Hybrid = 1, Dynamic = 2, Hero = 3 };
 
@@ -145,6 +146,17 @@ namespace model_manager {
 		float weight = 0.0f;
 	};
 
+	enum struct pfstate : uint8_t { disk, coming, card, lost };
+
+	struct pframes {
+		uint64_t key = 0;
+		GpuBuffer vbo{};
+		uint32_t slot = 0xFFFFFFFF;
+		uint32_t pools = 0;
+		uint64_t drawn = 0;
+		pfstate state = pfstate::disk;
+	};
+
 	struct AnimPoolData {
 		uint64_t skeletonSignature = 0;
 		uint32_t nodeCount = 0;
@@ -169,6 +181,7 @@ namespace model_manager {
 
 		GpuBuffer bakedAnimVBO{};
 		uint32_t bakedBindlessID = 0xFFFFFFFF;
+		pframes* frames = nullptr;
 
 		float duration = 0.0f;
 		float sampleRate = 30.0f;
@@ -189,7 +202,46 @@ namespace model_manager {
 		std::vector<LocalTRS> localTracks;
 		std::vector<glm::mat4> globalTransforms;
 		std::vector<DualQuatScale> finalJointDQs;
+
+		uint64_t ckey = 0;
 	};
+
+	inline std::unordered_map<uint64_t, pframes> g_frames;
+	inline std::vector<uint64_t> g_wanted;
+	inline std::vector<uint32_t> g_pinned, g_orphans;
+	inline uint64_t g_pnow = 0;
+
+	inline uint64_t poolkeep = 10'000;
+	inline bool pinpools = false;
+
+	inline pframes* pfind(AnimPoolData& pool) {
+		if (pool.frames || pool.ckey == 0)
+			return pool.frames;
+
+		pframes& f = g_frames[pool.ckey];
+		f.key = pool.ckey;
+		++f.pools;
+
+		if (f.state == pfstate::lost)
+			f.state = pfstate::disk;
+
+		return pool.frames = &f;
+	}
+
+	inline bool pwant(pframes& f) {
+		f.drawn = g_pnow;
+
+		if (f.state == pfstate::disk) {
+			f.state = pfstate::coming;
+			g_wanted.push_back(f.key);
+		}
+
+		return f.state == pfstate::card;
+	}
+
+	inline uint32_t pslot(const AnimPoolData& pool) {
+		return pool.frames ? pool.frames->slot : pool.bakedBindlessID;
+	}
 
 	void ijoints(rdev& mvkobjs);
 
@@ -458,6 +510,11 @@ namespace model_manager {
 
 					pool.bakedAnimVBO.buffer = VK_NULL_HANDLE;
 					pool.bakedBindlessID = 0xFFFFFFFF;
+				}
+
+				if (pool.frames) {
+					--pool.frames->pools;
+					pool.frames = nullptr;
 				}
 
 				if (pool.globalJointOffset != UNIVERSAL_SAFE_JOINT_OFFSET) {
@@ -783,6 +840,14 @@ namespace model_manager {
 		alignas(64) std::array<uint32_t, MAX_ENTITIES> morph_weight_offsets{};
 		alignas(64) std::array<uint32_t, MAX_ENTITIES> morph_weight_counts{};
 
+		struct pshown {
+			uint32_t pool = INVALID_ANIM_POOL;
+			uint32_t model = 0xFFFFFFFF;
+			uint32_t off = 0xFFFFFFFF;
+		};
+
+		alignas(64) std::array<pshown, MAX_ENTITIES> shown{};
+
 		Registry() {
 			sparse.fill(0xFFFFFFFF);
 			dense_to_sparse.fill(0xFFFFFFFF);
@@ -820,6 +885,7 @@ namespace model_manager {
 			g_scene.tints[dense_idx] = 0xFFFFFFFFu;
 
 			is_visible[dense_idx] = true;
+			shown[dense_idx] = {};
 
 			uint32_t target_count = 0;
 
@@ -881,6 +947,7 @@ namespace model_manager {
 				is_visible[deleted_dense_idx] = is_visible[last_dense_idx];
 				morph_weight_offsets[deleted_dense_idx] = morph_weight_offsets[last_dense_idx];
 				morph_weight_counts[deleted_dense_idx] = morph_weight_counts[last_dense_idx];
+				shown[deleted_dense_idx] = shown[last_dense_idx];
 				attach_parent_entity[deleted_dense_idx] = attach_parent_entity[last_dense_idx];
 				attach_parent_bone[deleted_dense_idx] = attach_parent_bone[last_dense_idx];
 				attach_offset_pos[deleted_dense_idx] = attach_offset_pos[last_dense_idx];
@@ -1153,6 +1220,46 @@ namespace model_manager {
 
 
 
+	inline void ppin(uint32_t handle, bool on) {
+		if (!on) {
+			std::erase(g_pinned, handle);
+			return;
+		}
+
+		if (!std::ranges::contains(g_pinned, handle))
+			g_pinned.push_back(handle);
+
+		if (AnimPoolData* pool = g_animPoolRegistry.GetPoolMutable(handle)) {
+			if (pframes* f = pfind(*pool))
+				pwant(*f);
+		}
+	}
+
+	inline void porphans() {
+		if (g_orphans.empty())
+			return;
+
+		ZoneScopedN("Orphan Pools");
+
+		std::array<uint64_t, MAX_ANIM_POOLS / 64> used{};
+		const uint32_t n = g_scene.entity_count.load(std::memory_order_relaxed);
+
+		for (uint32_t i = 0; i < n; ++i) {
+			const uint32_t index = g_scene.poolHandles[i] & 0xFFFF;
+
+			if (index < MAX_ANIM_POOLS)
+				used[index / 64] |= uint64_t{1} << (index % 64);
+		}
+
+		const auto dead = std::ranges::partition(g_orphans, [&used](uint32_t handle) {
+			const uint32_t index = handle & 0xFFFF;
+			return (used[index / 64] & (uint64_t{1} << (index % 64))) != 0;
+		});
+
+		g_animPoolRegistry.DestroyPools(dead.data(), dead.size());
+		g_orphans.erase(dead.begin(), dead.end());
+	}
+
 	inline void CatchUpPools(uint32_t read_frame) {
 		if (!g_pool_used_valid || !AnimQuiet())
 			return;
@@ -1225,7 +1332,8 @@ namespace model_manager {
 					continue;
 
 				if (pool.pipelineFlags == ANIM_FLAG_GPU_BAKED) {
-					glist[gcount++] = p;
+					if (pool.ckey == 0 || (pool.frames && (pool.frames->state == pfstate::card || pool.frames->state == pfstate::lost)))
+						glist[gcount++] = p;
 				} else if (pool.pipelineFlags == ANIM_FLAG_CPU_BAKED) {
 					++cpu_baked;
 
@@ -1447,7 +1555,7 @@ namespace model_manager {
 
 inline lfmpmc<StagingBelt*, 16> g_worker_belts; // magic
 inline constexpr VkDeviceSize wbelt{16ull << 20};
-inline constexpr uint32_t mbelts = 4;
+inline constexpr uint32_t mbelts = 5;
 inline std::atomic<uint32_t> nbelts{0};
 
 inline void wpush(StagingBelt* belt) {
@@ -1534,5 +1642,42 @@ struct uctx {
 			to += n;
 			size -= n;
 		}
+	}
+
+	bool ufile(VkBuffer dst, SDL_IOStream* io, uint64_t from, VkDeviceSize size) {
+		if (SDL_SeekIO(io, static_cast<Sint64>(from), SDL_IO_SEEK_SET) < 0)
+			return false;
+
+		VkDeviceSize to = 0;
+
+		while (size > 0) {
+			const VkDeviceSize n = std::min(belt->room(), size);
+
+			if (n == 0) {
+				flush_and_reset();
+				continue;
+			}
+
+			const VkDeviceSize at = belt->reserve(n);
+
+			for (VkDeviceSize got = 0; got < n;) {
+				const size_t r = SDL_ReadIO(io, belt->mappedData + at + got, n - got);
+
+				if (r == 0)
+					return false;
+
+				got += r;
+			}
+
+			vmaFlushAllocation(mvkobjs.alloc, belt->allocation, at, n);
+
+			const VkBufferCopy region{at, to, n};
+			vkCmdCopyBuffer(cmd, belt->buffer, dst, 1, &region);
+
+			to += n;
+			size -= n;
+		}
+
+		return true;
 	}
 };

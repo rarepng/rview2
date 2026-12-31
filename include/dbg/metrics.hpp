@@ -527,8 +527,7 @@ struct metrics {
 
 		uint64_t m = gamax.load(std::memory_order_relaxed);
 
-		while (d > m && !gamax.compare_exchange_weak(m, d, std::memory_order_relaxed)) {
-		}
+		while (d > m && !gamax.compare_exchange_weak(m, d, std::memory_order_relaxed)) {}
 	}
 
 	void stick(uint64_t work, uint64_t late) noexcept {

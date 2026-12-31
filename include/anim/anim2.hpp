@@ -1,5 +1,9 @@
 #pragma once
 #define GLM_ENABLE_EXPERIMENTAL
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <utility>
 #include <vector>
 #include <core/jobs.hpp>
 #include <string_view>
@@ -121,7 +125,7 @@ struct DODRawChannel {
 		float t = (time - times[prev]) / dt;
 
 		if (interp == InterpolationType::Linear) {
-			return glm::mix(quatValues[prev], quatValues[next], t);
+			return glm::slerp(quatValues[prev], quatValues[next], t);
 		}
 
 		float t2 = t * t;
@@ -131,8 +135,8 @@ struct DODRawChannel {
 		glm::quat prevP = quatValues[prev * 3 + 1];
 		glm::quat nextP = quatValues[next * 3 + 1];
 
-		return (2.0f * t3 - 3.0f * t2 + 1.0f) * prevP + (t3 - 2.0f * t2 + t) * prevTangent + (-2.0f * t3 + 3.0f * t2) * nextP +
-			   (t3 - t2) * nextTangent;
+		return glm::normalize((2.0f * t3 - 3.0f * t2 + 1.0f) * prevP + (t3 - 2.0f * t2 + t) * prevTangent + (-2.0f * t3 + 3.0f * t2) * nextP +
+							  (t3 - t2) * nextTangent);
 	}
 };
 
@@ -165,19 +169,18 @@ inline DODRawClip extract_raw_clip(tlarena& arena, const fastgltf::Asset& asset,
 	DODRawClip clip;
 	clip.name = anim.name;
 	clip.duration = 0.0f;
-	clip.channelCount = static_cast<uint32_t>(anim.channels.size());
+	clip.channelCount = 0;
 
-	clip.channels = static_cast<DODRawChannel*>(arena_alloc_aligned(arena, clip.channelCount * sizeof(DODRawChannel)));
+	clip.channels = static_cast<DODRawChannel*>(arena_alloc_aligned(arena, anim.channels.size() * sizeof(DODRawChannel)));
 
-	std::vector<float*> timeCache(asset.accessors.size(), nullptr);
-	std::vector<void*> valCache(asset.accessors.size(), nullptr);
+	std::array<std::pair<size_t, float*>, 8> ring;
+	ring.fill({SIZE_MAX, nullptr});
+	size_t turn = 0;
 
-	for (uint32_t i = 0; i < clip.channelCount; ++i) {
-		const auto& inChan = anim.channels[i];
+	for (const auto& inChan : anim.channels) {
 		const auto& inSamp = anim.samplers[inChan.samplerIndex];
 
-		DODRawChannel& outChan = clip.channels[i];
-		outChan.targetNode = inChan.nodeIndex.value();
+		DODRawChannel& outChan = clip.channels[clip.channelCount];
 
 		if (inSamp.interpolation == fastgltf::AnimationInterpolation::Step)
 			outChan.interp = InterpolationType::Step;
@@ -190,41 +193,41 @@ inline DODRawClip extract_raw_clip(tlarena& arena, const fastgltf::Asset& asset,
 		const auto& timeAcc = asset.accessors[timeAccIdx];
 		outChan.keyCount = static_cast<uint32_t>(timeAcc.count);
 
-		if (timeCache[timeAccIdx] == nullptr) {
-			timeCache[timeAccIdx] = static_cast<float*>(arena_alloc_aligned(arena, outChan.keyCount * sizeof(float)));
-			fastgltf::copyFromAccessor<float>(asset, timeAcc, timeCache[timeAccIdx]);
+		auto hit = std::ranges::find(ring, timeAccIdx, &std::pair<size_t, float*>::first);
+
+		if (hit == ring.end()) {
+			hit = ring.begin() + turn++ % ring.size();
+			*hit = {timeAccIdx, static_cast<float*>(arena_alloc_aligned(arena, outChan.keyCount * sizeof(float)))};
+			fastgltf::copyFromAccessor<float>(asset, timeAcc, hit->second);
 		}
 
-		outChan.times = timeCache[timeAccIdx]; // reuse - good idea?
+		outChan.times = hit->second; // reuse - good idea?
 
 		if (outChan.keyCount > 0 && outChan.times[outChan.keyCount - 1] > clip.duration) {
 			clip.duration = outChan.times[outChan.keyCount - 1];
 		}
 
-		size_t valAccIdx = inSamp.outputAccessor;
-		const auto& valAcc = asset.accessors[valAccIdx];
+		const auto& valAcc = asset.accessors[inSamp.outputAccessor];
+		const size_t perKey = outChan.interp == InterpolationType::CubicSpline ? 3 : 1;
+
+		if (!inChan.nodeIndex.has_value() || inChan.path == fastgltf::AnimationPath::Weights || valAcc.count != timeAcc.count * perKey)
+			continue;
+
+		outChan.targetNode = inChan.nodeIndex.value();
 
 		if (inChan.path == fastgltf::AnimationPath::Rotation) {
 			outChan.path = AnimPathType::Rotation;
-
-			if (valCache[valAccIdx] == nullptr) {
-				valCache[valAccIdx] = arena_alloc_aligned(arena, valAcc.count * sizeof(glm::quat));
-				fastgltf::copyFromAccessor<glm::quat>(asset, valAcc, valCache[valAccIdx]);
-			}
-
-			outChan.quatValues = static_cast<glm::quat*>(valCache[valAccIdx]);
+			outChan.quatValues = static_cast<glm::quat*>(arena_alloc_aligned(arena, valAcc.count * sizeof(glm::quat)));
 			outChan.vec3Values = nullptr;
+			fastgltf::copyFromAccessor<glm::quat>(asset, valAcc, outChan.quatValues);
 		} else {
 			outChan.path = (inChan.path == fastgltf::AnimationPath::Translation) ? AnimPathType::Translation : AnimPathType::Scale;
-
-			if (valCache[valAccIdx] == nullptr) {
-				valCache[valAccIdx] = arena_alloc_aligned(arena, valAcc.count * sizeof(glm::vec3));
-				fastgltf::copyFromAccessor<glm::vec3>(asset, valAcc, valCache[valAccIdx]);
-			}
-
-			outChan.vec3Values = static_cast<glm::vec3*>(valCache[valAccIdx]);
+			outChan.vec3Values = static_cast<glm::vec3*>(arena_alloc_aligned(arena, valAcc.count * sizeof(glm::vec3)));
 			outChan.quatValues = nullptr;
+			fastgltf::copyFromAccessor<glm::vec3>(asset, valAcc, outChan.vec3Values);
 		}
+
+		++clip.channelCount;
 	}
 
 	return clip;

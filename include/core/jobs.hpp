@@ -451,12 +451,13 @@ struct park_driver {
 };
 
 // high: short work a frame is waiting for. low: anything that can run long (file io, parsing, uploads, baking).
-enum struct jprio { high, low, load };
+enum struct jprio { high, low, load, io };
 
 struct threadpool : park_driver {
 	inline static constexpr uint32_t HPQCAP = 1024;
 	inline static constexpr uint32_t LPQCAP = 4096;
 	inline static constexpr uint32_t LDQCAP = 4096;
+	inline static constexpr uint32_t IOQCAP = 64;
 	inline static constexpr int MLOADS = 4;
 	inline static constexpr uint32_t WSPINS = 0;
 	inline static constexpr uint32_t HWORKERS = 2;
@@ -507,7 +508,7 @@ struct threadpool : park_driver {
 				w.join();
 		}
 
-		while (hexec(true) || lexec()) {}
+		while (hexec(true) || iexec() || lexec()) {}
 	}
 
 	~threadpool() {
@@ -538,15 +539,17 @@ struct threadpool : park_driver {
 			push_into(hpqueue);
 		else if (priority == jprio::low)
 			push_into(lpqueue);
-		else
+		else if (priority == jprio::load)
 			push_into(ldqueue);
+		else
+			push_into(ioqueue);
 
 		if (full) [[unlikely]]
 			nfull.fetch_add(1, relaxed);
 
 		std::atomic_thread_fence(seq_cst);
 
-		if (priority == jprio::high && cidle(hnidle)) {
+		if ((priority == jprio::high || priority == jprio::io) && cidle(hnidle)) {
 			hjavail.release();
 			gm.jrel(true);
 		} else if (cidle(nidle)) {
@@ -555,7 +558,7 @@ struct threadpool : park_driver {
 		}
 
 		if (stopped.load(seq_cst)) [[unlikely]] {
-			while (hexec(true) || lexec()) {}
+			while (hexec(true) || iexec() || lexec()) {}
 		}
 	}
 
@@ -580,6 +583,15 @@ struct threadpool : park_driver {
 				jrun(cjob, true);
 				return true;
 			}
+		}
+
+		return false;
+	}
+
+	bool iexec() noexcept {
+		if (job cjob; ioqueue.pop(cjob)) {
+			jrun(cjob, true);
+			return true;
 		}
 
 		return false;
@@ -666,10 +678,10 @@ struct threadpool : park_driver {
 
 	void drain_zone(bool lowok) noexcept {
 		ZoneScopedN("jobexec");
-		while (hexec(lowok) || (lowok && lexec())) {}
+		while (hexec(false) || iexec() || (lowok && (hexec(true) || lexec()))) {}
 	}
 	bool drain_one(bool lowok) noexcept {
-		return hexec(lowok) || (lowok && lexec());
+		return hexec(false) || iexec() || (lowok && (hexec(true) || lexec()));
 	}
 	void wait_on(auto& sem, bool lowok) noexcept {
 		const uint64_t mt = mnow();
@@ -680,6 +692,7 @@ struct threadpool : park_driver {
 	lfmpmc<job, HPQCAP> hpqueue;
 	lfmpmc<job, LPQCAP> lpqueue;
 	lfmpmc<job, LDQCAP> ldqueue;
+	lfmpmc<job, IOQCAP> ioqueue;
 
 	alignas(cacheline) std::atomic<int> hnidle{0};
 	std::counting_semaphore<std::numeric_limits<std::ptrdiff_t>::max()> hjavail{0};

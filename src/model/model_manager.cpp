@@ -10,6 +10,7 @@
 #include <fastgltf/tools.hpp>
 #include <fastgltf/glm_element_traits.hpp>
 #include <anim/anim2.hpp>
+#include <anim/poolcache.hpp>
 
 namespace fastgltf {
 	template <> struct ElementTraits<std::array<int8_t, 3>> : ElementTraitsBase<std::array<int8_t, 3>, AccessorType::Vec3, int8_t> {};
@@ -563,9 +564,10 @@ namespace model_manager {
 					std::atomic<int>* pending_clips;
 					fastgltf::Asset* asset;
 					uint32_t dropID;
+					uint64_t shash;
 				};
 
-				BakeContext ctx{&staging, &allTrueMask, &pending_clips, &asset, dropID};
+				BakeContext ctx{&staging, &allTrueMask, &pending_clips, &asset, dropID, pcskel(*staging.parsed_skel)};
 				BakeContext* pCtx = &ctx;
 
 				if (dropID != 0xFFFFFFFF) {
@@ -594,22 +596,38 @@ namespace model_manager {
 
 							const auto& anim0 = pCtx->asset->animations[aIdx];
 							DODRawClip rawClip = extract_raw_clip(*pArena, *pCtx->asset, anim0);
-							JobSkeletonState jobSkel;
-							jobSkel.allocate_from_arena(*pArena, *pCtx->staging->parsed_skel);
-
+							const ParsedSkeleton& skel = *pCtx->staging->parsed_skel;
 
 							AnimPoolData* baked = new AnimPoolData{};
 							baked->name = std::string(rawClip.name);
 							baked->skeletonSignature = GenerateSkeletonSignature(*pCtx->staging->parsed_skel);
 							baked->duration = rawClip.duration;
 							baked->sampleRate = rview::anim::samplerate;
-							baked->nodeCount = jobSkel.nodeCount;
-							baked->jointCount = jobSkel.jointCount;
+							baked->nodeCount = skel.nodeCount;
+							baked->jointCount = skel.jointCount;
 
 							baked->frameCount = static_cast<uint32_t>(baked->duration * baked->sampleRate) + 1;
 
 							if (baked->duration <= 0.0f || baked->frameCount == 0)
 								baked->frameCount = 1;
+
+							const uint64_t hash = pcpool(pCtx->shash, rawClip, skel);
+							baked->ckey = pckey(hash, baked->sampleRate, 0);
+
+							const auto cached = [baked] {
+								pchead head;
+								return pcopen(baked->ckey, head) && head.njoints == baked->jointCount && head.nframes == baked->frameCount;
+							};
+
+							if (!baked->retainCpuData && cached()) {
+								pCtx->staging->parsedPools[aIdx] = std::move(*baked);
+
+								delete baked;
+								delete pArena;
+
+								pCtx->pending_clips->fetch_sub(1, std::memory_order_release);
+								return;
+							}
 
 							baked->finalJointDQs.resize(baked->frameCount * baked->jointCount, DualQuatScale());
 
@@ -646,10 +664,12 @@ namespace model_manager {
 								std::atomic<int>* batchesPending;
 								uint32_t framesPerBatch;
 								tlarena* pArena;
+								uint64_t hash;
+								std::atomic<bool> cut{false};
 							};
 
 							auto* pSubCtx = new SubJobCtx{
-								baked, pCtx, restPoseTracks, new DODRawClip(rawClip), new std::atomic<int>(batchCount), framesPerBatch, pArena};
+								baked, pCtx, restPoseTracks, new DODRawClip(rawClip), new std::atomic<int>(batchCount), framesPerBatch, pArena, hash};
 
 							for (uint32_t b = 0; b < batchCount; ++b) {
 								gjobs.enqueue(
@@ -659,6 +679,7 @@ namespace model_manager {
 
 										if (!gjobs.isrun() || (pSubCtx->pCtx->dropID != 0xFFFFFFFF &&
 															   gctokens[pSubCtx->pCtx->dropID].load(std::memory_order_relaxed))) {
+											pSubCtx->cut.store(true, std::memory_order_relaxed);
 											// return;
 										} else {
 											// pointer containment unit
@@ -667,7 +688,7 @@ namespace model_manager {
 											const std::vector<LocalTRS>& restPoseTracks = *pSubCtx->restPoseTracks;
 											const ParsedSkeleton& skel = *pSubCtx->pCtx->staging->parsed_skel;
 											const auto& mask = *pSubCtx->pCtx->mask;
-											const uint32_t sampleRate = bakedref.sampleRate;
+											const float sampleRate = bakedref.sampleRate;
 
 
 											std::vector<glm::mat4> localTransforms(bakedref.nodeCount);
@@ -743,9 +764,8 @@ namespace model_manager {
 
 												if (bakedref.retainCpuData) {
 													uint32_t globalOffset = f * bakedref.nodeCount;
-													std::memcpy(&bakedref.localTracks[globalOffset],
-																ltracks.data(),
-																bakedref.nodeCount * sizeof(LocalTRS));
+													std::memcpy(
+														&bakedref.localTracks[globalOffset], ltracks.data(), bakedref.nodeCount * sizeof(LocalTRS));
 													std::memcpy(&bakedref.globalTransforms[globalOffset],
 																globalTransforms.data(),
 																bakedref.nodeCount * sizeof(glm::mat4));
@@ -758,6 +778,13 @@ namespace model_manager {
 										}
 
 										if (pSubCtx->batchesPending->fetch_sub(1, std::memory_order_acq_rel) == 1) {
+
+											if (pSubCtx->cut.load(std::memory_order_relaxed) ||
+												!pcwrite(*pSubCtx->baked, pSubCtx->hash, 0, *pSubCtx->rawClip, *pSubCtx->pCtx->staging->parsed_skel))
+												pSubCtx->baked->ckey = 0;
+
+											if (pSubCtx->baked->ckey != 0 && !pSubCtx->baked->retainCpuData)
+												std::vector<DualQuatScale>{}.swap(pSubCtx->baked->finalJointDQs);
 
 											pSubCtx->pCtx->staging->parsedPools[aIdx] = std::move(*pSubCtx->baked);
 											pSubCtx->pCtx->pending_clips->fetch_sub(1, std::memory_order_release);
@@ -829,8 +856,9 @@ namespace model_manager {
 
 	uint32_t cmodel(rdev& mvkobjs, StagingModelData& staging, std::vector<uint32_t>& uploadedTextureBindlessIDs) {
 		static std::atomic<uint32_t> taken{0};
-		const uint32_t nprims = std::max(
-			1u, std::ranges::fold_left(staging.meshes, 0u, [](uint32_t n, const auto& mesh) { return n + static_cast<uint32_t>(mesh.primitives.size()); }));
+		const uint32_t nprims = std::max(1u, std::ranges::fold_left(staging.meshes, 0u, [](uint32_t n, const auto& mesh) {
+											 return n + static_cast<uint32_t>(mesh.primitives.size());
+										 }));
 
 		if (taken.fetch_add(nprims, std::memory_order_relaxed) + nprims > AssetRegistry::MAXPRIMS) {
 			taken.fetch_sub(nprims, std::memory_order_relaxed);
@@ -1044,13 +1072,14 @@ namespace model_manager {
 		std::vector<uint32_t> animBindlessIndices;
 
 		for (auto& pool : staging.parsedPools) {
-			if (pool.frameCount > 0 && (pool.pipelineFlags & model_manager::ANIM_FLAG_GPU_BAKED) != 0) {
-				size_t byteSize = pool.finalJointDQs.size() * sizeof(DualQuatScale);
+			if (pool.ckey == 0 && pool.frameCount > 0 && (pool.pipelineFlags & model_manager::ANIM_FLAG_GPU_BAKED) != 0) {
+				size_t byteSize = sizeof(DualQuatScale) * pool.frameCount * pool.jointCount;
 				size_t alignedSize = (byteSize + 255) & ~255;
 
 				vkvbo::init(mvkobjs.alloc, pool.bakedAnimVBO, alignedSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 
-				transferCtx.ubytes(pool.bakedAnimVBO.buffer, 0, pool.finalJointDQs.data(), byteSize);
+				if (!pool.finalJointDQs.empty())
+					transferCtx.ubytes(pool.bakedAnimVBO.buffer, 0, pool.finalJointDQs.data(), byteSize);
 				staging.buffersToAcquire.push_back(pool.bakedAnimVBO.buffer);
 
 				pool.bakedBindlessID = rview::core::globalBufferCounter.fetch_add(1, std::memory_order_relaxed);

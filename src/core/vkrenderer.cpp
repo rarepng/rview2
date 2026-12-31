@@ -24,6 +24,7 @@
 #include <ubo.hpp>
 #include <obs_bridge.hpp>
 #include <client/hooks.hpp>
+#include <anim/poolcard.hpp>
 
 // i ccba
 inline void jdump() noexcept {
@@ -634,18 +635,50 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 		e.morphWeightOffset = model_manager::g_registry.morph_weight_offsets[i];
 
 		uint32_t poolHandle = g_scene.poolHandles[i];
-		const auto* pool = model_manager::g_animPoolRegistry.GetPool(poolHandle);
 		bool hasSkin = id < skinned.size() && skinned[id];
 
 		if (!hasSkin) {
 			e.isSkinned = 0;
 			e.jointOffset = 0;
-		} else if ((pool->pipelineFlags & model_manager::ANIM_FLAG_GPU_BAKED) != 0 && pool->bakedBindlessID != 0xFFFFFFFF) {
-			e.isSkinned = 2 | (pool->bakedBindlessID << 16);
-			e.jointOffset = pool->currentFrameIndex[read_frame] * pool->jointCount;
 		} else {
-			e.isSkinned = 1;
-			e.jointOffset = pool->globalJointOffset;
+			auto& reg = model_manager::g_animPoolRegistry;
+			auto* pool = reg.GetPoolMutable(poolHandle);
+
+			if (!pool)
+				pool = &reg.pools[model_manager::FALLBACK_POOL_HANDLE];
+
+			auto& s = model_manager::g_registry.shown[i];
+			const bool baked = (pool->pipelineFlags & model_manager::ANIM_FLAG_GPU_BAKED) != 0;
+			auto* pf = baked ? model_manager::pfind(*pool) : nullptr;
+			const bool oncard = baked && (pf ? model_manager::pwant(*pf) : pool->bakedBindlessID != 0xFFFFFFFF);
+
+			if (oncard || !baked) {
+				e.isSkinned = oncard ? 2 | (model_manager::pslot(*pool) << 16) : 1;
+				e.jointOffset = oncard ? pool->currentFrameIndex[read_frame] * pool->jointCount : pool->globalJointOffset;
+
+				if (s.pool != poolHandle || s.model != id || s.off != 0xFFFFFFFF)
+					s = {poolHandle, id, 0xFFFFFFFF};
+			} else {
+				e.isSkinned = 1;
+				e.jointOffset = model_manager::UNIVERSAL_SAFE_JOINT_OFFSET;
+
+				const bool holds = pf && pf->state == model_manager::pfstate::coming && s.model == id;
+
+				if (auto* old = holds ? reg.GetPoolMutable(s.pool) : nullptr) {
+					if (const uint32_t slot = model_manager::pslot(*old); slot != 0xFFFFFFFF) {
+						if (s.off == 0xFFFFFFFF)
+							s.off = old->currentFrameIndex[read_frame] * old->jointCount;
+
+						if (old->frames)
+							old->frames->drawn = model_manager::g_pnow;
+
+						e.isSkinned = 2 | (slot << 16);
+						e.jointOffset = s.off;
+					} else if ((old->pipelineFlags & model_manager::ANIM_FLAG_GPU_BAKED) == 0) {
+						e.jointOffset = old->globalJointOffset;
+					}
+				}
+			}
 		}
 
 		gpuEntities[n++] = e;
@@ -1032,6 +1065,14 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 		}
 	}
 
+	for (model_manager::pfin in; model_manager::g_framesin.pop(in);)
+		vmaDestroyBuffer(mvkobjs.alloc, in.vbo.buffer, in.vbo.alloc);
+
+	for (const auto& [_, pf] : model_manager::g_frames)
+		vmaDestroyBuffer(mvkobjs.alloc, pf.vbo.buffer, pf.vbo.alloc);
+
+	model_manager::g_frames.clear();
+
 	model_manager::g_cpuModels.clear();
 	gexitq.fdie();
 	std::ranges::for_each(mvkobjs.sbelts, [&mvkobjs](auto& x) { x.free(mvkobjs.alloc); });
@@ -1400,6 +1441,16 @@ void vkrenderer::commitspawn(rdev& mvkobjs, VkCommandBuffer c, model_manager::St
 
 		if (defaultPool != model_manager::FALLBACK_POOL_HANDLE)
 			rig = it->second.rig.get();
+
+		if (auto* pool = model_manager::g_animPoolRegistry.GetPoolMutable(defaultPool)) {
+			if (auto* pf = model_manager::pfind(*pool))
+				model_manager::pwant(*pf);
+		}
+
+		if (model_manager::pinpools) {
+			for (const uint32_t handle : it->second.defaultClips)
+				model_manager::ppin(handle, true);
+		}
 	}
 
 	for (uint32_t i = 0; i < drop.requested_instances; ++i) {
@@ -1745,6 +1796,8 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	gm.quiet(anim_quiet);
 
 	if (anim_quiet) {
+		const size_t norphans = model_manager::g_orphans.size();
+
 		for (auto& kill : g_kill_queue) {
 			std::erase_if(model_manager::g_rigs, [&kill](const model_manager::rinst& r) { return r.ent.handle == kill.entity.handle; });
 			model_manager::g_registry.destroy_entity(kill.entity);
@@ -1754,7 +1807,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 				it->second.refCount--;
 
 				if (it->second.refCount == 0) {
-					model_manager::g_animPoolRegistry.DestroyPools(it->second.defaultClips.data(), it->second.defaultClips.size());
+					model_manager::g_orphans.append_range(it->second.defaultClips);
 
 					{
 						std::lock_guard<std::mutex> lock(rview::core::global_materials.mtx);
@@ -1779,6 +1832,9 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		}
 
 		g_kill_queue.clear();
+
+		if (model_manager::g_orphans.size() != norphans || rview::core::global_frame_counter.load(std::memory_order_relaxed) % 64 == 0)
+			model_manager::porphans();
 	}
 
 	client::frame(mvkobjs);
@@ -1989,6 +2045,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	gm.stage(mstage::poolprep);
+	model_manager::parrive(mvkobjs, c);
 	uint32_t write_frame = rview::core::currentFrame;
 	uint32_t read_frame = (rview::core::currentFrame + rview::core::MAX_FRAMES_IN_FLIGHT - 1) % rview::core::MAX_FRAMES_IN_FLIGHT;
 
@@ -2011,6 +2068,8 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	gm.stage(mstage::instances);
 	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame);
+	model_manager::psweep();
+	model_manager::pflush(mvkobjs);
 	gm.stage(mstage::assetsync);
 	sync_assets_to_gpu(c, mvkobjs);
 	gm.stage(mstage::record);
