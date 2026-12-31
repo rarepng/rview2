@@ -5,17 +5,6 @@ static const float MIN_ROUGHNESS = 0.04;
 
 
 
-struct PXin {
-  float4 sv_pos : SV_Position;
-  float3 worldPos;
-  float3 normal;
-  float3 tangent;
-  float3 bitangent;
-  float2 uv;
-  float4 vColor;
-  nointerpolation uint materialID;
-  nointerpolation uint tint;
-};
 
 
 
@@ -209,6 +198,7 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
   out.bitangent = float3(0);
   out.vColor = float4(1);
   out.tint = 0xFFFFFFFF; // dbg
+  out.lift = 0;
 
   uint16_t2 unpacked = bit_cast<uint16_t2>(id);
   uint globalPrimID = WaveReadLaneFirst((uint)unpacked.x);
@@ -454,6 +444,7 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
   out.materialID = prim.materialID;
   out.tint = inst.tint;
   out.normal = normalize(mul(normalMat, inNormal));
+  out.lift = dot(out.worldPos - cammats[pc.frameIndex].camPos, out.normal);
 
   return out;
 }

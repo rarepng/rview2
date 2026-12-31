@@ -8,6 +8,11 @@ float4 fxmain(uint id : SV_VertexID) : SV_Position {
 
 [shader("fragment")]
 float4 dvmain(float4 pos : SV_Position) : SV_Target {
+	if (pc.mode == VIEWNORMAL || pc.mode == VIEWLIFT) {
+		const float4 n = tex[TEXNORMAL].Load(int3(int2(pos.xy), 0));
+		return float4((pc.mode == VIEWNORMAL ? octi(n.xy) * 0.5 + 0.5 : float3(n.z * 20.0)) * n.w, 1.0);
+	}
+
 	float grey = 0.0;
 
 	if (pc.mode == VIEWDEPTH) {

@@ -778,6 +778,7 @@ add_shader(SOURCE view.slang ENTRY fxmain STAGE vertex OUTPUT_NAME fx.spv)
 add_shader(SOURCE view.slang ENTRY dvmain STAGE pixel OUTPUT_NAME dv.spv)
 add_shader(SOURCE rays.slang ENTRY rowmain STAGE compute OUTPUT_NAME rw.spv)
 add_shader(SOURCE rays.slang ENTRY rvmain STAGE pixel OUTPUT_NAME rv.spv)
+add_shader(SOURCE depth.slang ENTRY npmain STAGE pixel OUTPUT_NAME np.spv)
 
 add_custom_target(shaders_tar ALL DEPENDS ${ALL_SHADER_SPV_FILES})
 

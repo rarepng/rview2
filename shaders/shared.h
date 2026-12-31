@@ -192,11 +192,14 @@ SCONST uint32_t ALPHABLEND = 2;
 SCONST uint32_t MAXDRAWS = 100000;
 SCONST uint32_t MAXMODELPRIMS = 1024;
 SCONST uint32_t TEXDEPTH = 32767;
+SCONST uint32_t TEXNORMAL = 32766;
 SCONST uint32_t VIEWDEPTH = 1;
 SCONST uint32_t ENOSHADOW = 1;
 SCONST uint32_t RAYCAM = 1;
 SCONST uint32_t RAYSHADOW = 2;
 SCONST uint32_t VIEWRAYS = 2;
+SCONST uint32_t VIEWNORMAL = 3;
+SCONST uint32_t VIEWLIFT = 4;
 
 #ifdef __cplusplus
 static_assert(sizeof(MaterialData) == 128 && offsetof(MaterialData, normalScale) == 60 && offsetof(MaterialData, sheenRoughnessFactor) == 92);

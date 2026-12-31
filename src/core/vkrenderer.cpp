@@ -25,6 +25,7 @@
 #include <obs_bridge.hpp>
 #include <client/hooks.hpp>
 #include <anim/poolcard.hpp>
+#include <rend/pics.hpp>
 #include <rend/top.hpp>
 #include <rend/structs.hpp>
 #include <rend/switches.hpp>
@@ -1093,6 +1094,7 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 		}
 	}
 
+	iclean();
 	rays::sclean(mvkobjs);
 	rays::tclean(mvkobjs);
 
@@ -2149,6 +2151,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	gm.stage(mstage::instances);
 	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame);
 	model_manager::psweep();
+	isweep();
 	model_manager::pflush(mvkobjs);
 	const bool traced = rays::on && sw.view == pview::rays;
 	rays::sflush(mvkobjs, sw.structs || traced);
@@ -2192,6 +2195,11 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const VkPipeline rayp = traced ? pline::pget(mvkobjs, playout::rayview, playout::mkrays) : VK_NULL_HANDLE;
 	const bool rready = top != nullptr && rowp != VK_NULL_HANDLE && rayp != VK_NULL_HANDLE;
 
+	const bool wantdepth = sw.view == pview::normal || sw.view == pview::lift;
+	const rpict* const norm = wantdepth ? iget(mvkobjs, normpic, pic.ext) : nullptr;
+	const VkPipeline normp = wantdepth ? pline::pget(mvkobjs, playout::normpline, playout::mknorm) : VK_NULL_HANDLE;
+	const bool dready = norm != nullptr && normp != VK_NULL_HANDLE;
+
 	if (rready) {
 		rshare(rres::rows, top->rows.buffer);
 
@@ -2201,7 +2209,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		currentgraph.add_pass(mpass::top, {{rres::rows, ruse::bread}, {rres::top, ruse::bwrite}}, [c, top, ninst] { rays::tbuild(c, *top, ninst); });
 	}
 
-	const auto bscope = [&mvkobjs, &pic, c](VkAttachmentLoadOp load, bool z) {
+	const auto vscope = [&mvkobjs, &pic, c](VkImageView view, VkAttachmentLoadOp load, bool z) {
 		VkViewport viewport{};
 		viewport.x = 0.0f;
 		viewport.y = static_cast<float>(pic.ext.height);
@@ -2216,7 +2224,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 		VkRenderingAttachmentInfo color_attach{};
 		color_attach.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-		color_attach.imageView = pic.view;
+		color_attach.imageView = view;
 		color_attach.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
 		color_attach.loadOp = load;
 		color_attach.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -2242,6 +2250,8 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vkCmdSetViewport(c, 0, 1, &viewport);
 		vkCmdSetScissor(c, 0, 1, &scissor);
 	};
+
+	const auto bscope = [&vscope, &pic](VkAttachmentLoadOp load, bool z) { vscope(pic.view, load, z); };
 
 	currentgraph.add_pass(
 		mpass::cull, {{rres::ndraws, ruse::cwrite}, {rres::draws, ruse::cwrite}, {rres::insts, ruse::cwrite}}, [c, countOffset, ninst] {
@@ -2280,17 +2290,11 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			vkCmdDispatch(c, (ninst + 63) / 64, 1, 1);
 		});
 
-	currentgraph.add_pass(
-		mpass::main,
-		{{rres::colour, ruse::target},
-		 {rres::depth, ruse::ztest},
-		 {rres::draws, ruse::indirect},
-		 {rres::ndraws, ruse::indirect},
-		 {rres::insts, ruse::vread}},
-		[&bscope, c, countOffset] {
-			bscope(VK_ATTACHMENT_LOAD_OP_CLEAR, true);
+	const auto dlist =
+		[&vscope, c, countOffset](VkImageView view, VkPipeline p) {
+			vscope(view, VK_ATTACHMENT_LOAD_OP_CLEAR, true);
 
-			vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, playout::skinnedpline);
+			vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
 			vkCmdBindDescriptorSets(
 				c, VK_PIPELINE_BIND_POINT_GRAPHICS, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
 
@@ -2312,15 +2316,37 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 								   sizeof(VkDrawIndirectCommand));
 
 			vkCmdEndRendering(c);
-		});
+		};
+
+	if (dready) {
+		rimg(rres::normal, norm->img, VK_IMAGE_ASPECT_COLOR_BIT);
+
+		currentgraph.add_pass(
+			mpass::depth,
+			{{rres::normal, ruse::target},
+			 {rres::depth, ruse::ztest},
+			 {rres::draws, ruse::indirect},
+			 {rres::ndraws, ruse::indirect},
+			 {rres::insts, ruse::vread}},
+			[&dlist, view = norm->view, normp] { dlist(view, normp); });
+	}
+
+	currentgraph.add_pass(
+		mpass::main,
+		{{rres::colour, ruse::target},
+		 {rres::depth, ruse::ztest},
+		 {rres::draws, ruse::indirect},
+		 {rres::ndraws, ruse::indirect},
+		 {rres::insts, ruse::vread}},
+		[&dlist, &pic] { dlist(pic.view, playout::skinnedpline); });
 
 	const bool plain = sw.view != pview::off && sw.view != pview::rays;
 	const VkPipeline viewp = plain ? pline::pget(mvkobjs, playout::viewpline, playout::mkview) : rready ? rayp : VK_NULL_HANDLE;
 
-	if (viewp != VK_NULL_HANDLE) {
+	if (viewp != VK_NULL_HANDLE && wantdepth == dready) {
 		currentgraph.add_pass(
 			mpass::view,
-			{{rres::colour, ruse::target}, rready ? rneed{rres::top, ruse::pray} : rneed{rres::depth, ruse::pread}},
+			{{rres::colour, ruse::target}, rready ? rneed{rres::top, ruse::pray} : rneed{dready ? rres::normal : rres::depth, ruse::pread}},
 			[&bscope, c, viewp, mode = std::to_underlying(sw.view), taddr = rready ? rays::lohi(top->addr) : glm::uvec2{}] {
 				bscope(VK_ATTACHMENT_LOAD_OP_LOAD, false);
 

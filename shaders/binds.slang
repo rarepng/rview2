@@ -18,6 +18,19 @@ struct VkDrawIndexedIndirectCommand {
   uint firstInstance;
 };
 
+struct PXin {
+	float4 sv_pos : SV_Position;
+	float3 worldPos;
+	float3 normal;
+	float3 tangent;
+	float3 bitangent;
+	float2 uv;
+	float4 vColor;
+	nointerpolation uint materialID;
+	nointerpolation uint tint;
+	float lift;
+};
+
 //complete mess idfk
 
 [[vk::binding(0, 0)]]
@@ -85,6 +98,17 @@ float3 relpos(float2 pix, float z) {
 	const float2 ndc = pix * cammats[pc.frameIndex].screen.zw * 2.0 - 1.0;
 	const float4 p = mul(cammats[pc.frameIndex].invrel, float4(ndc.x, -ndc.y, z, 1.0));
 	return p.xyz / p.w;
+}
+
+float2 octo(float3 n) {
+	const float2 p = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+	return n.z >= 0.0 ? p : (1.0 - abs(p.yx)) * select(p >= 0.0, float2(1.0), float2(-1.0));
+}
+
+float3 octi(float2 e) {
+	const float z = 1.0 - abs(e.x) - abs(e.y);
+	const float t = saturate(-z);
+	return normalize(float3(e - select(e >= 0.0, float2(t), float2(-t)), z));
 }
 
 #endif

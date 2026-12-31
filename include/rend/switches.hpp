@@ -4,13 +4,14 @@
 #include <cstdint>
 #include <imgui.h>
 #include <iterator>
+#include <ranges>
 #include <rend/rays.hpp>
 #include <string_view>
 #include <utility>
 #include "../../shaders/shared.h"
 
-enum struct pview : uint32_t { off = 0, depth = VIEWDEPTH, rays = VIEWRAYS, count };
-inline constexpr const char* pviewname[] = {"off", "depth", "rays"};
+enum struct pview : uint32_t { off = 0, depth = VIEWDEPTH, rays = VIEWRAYS, normal = VIEWNORMAL, lift = VIEWLIFT, count };
+inline constexpr const char* pviewname[] = {"off", "depth", "rays", "normal", "lift"};
 static_assert(std::size(pviewname) == std::to_underlying(pview::count));
 
 struct pswitch {
@@ -71,9 +72,19 @@ inline void swui() noexcept {
 	ImGui::SetNextWindowCollapsed(true, ImGuiCond_FirstUseEver);
 
 	if (ImGui::Begin("passes")) {
-		int v = static_cast<int>(std::to_underlying(g_switch.view));
-		if (ImGui::Combo("view", &v, pviewname, static_cast<int>(rays::on ? std::size(pviewname) : std::to_underlying(pview::rays))))
-			g_switch.view = static_cast<pview>(v);
+		if (ImGui::BeginCombo("view", pviewname[std::to_underlying(g_switch.view)])) {
+			for (const auto [i, name] : std::views::enumerate(pviewname)) {
+				const pview v = static_cast<pview>(i);
+
+				if (v == pview::rays && !rays::on)
+					continue;
+
+				if (ImGui::Selectable(name, v == g_switch.view))
+					g_switch.view = v;
+			}
+
+			ImGui::EndCombo();
+		}
 
 		for (const sname& s : snames) {
 			ImGui::BeginDisabled(s.ray && !rays::on);
