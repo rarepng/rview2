@@ -15,8 +15,16 @@ static_assert(std::size(pviewname) == std::to_underlying(pview::count));
 
 struct pswitch {
 	pview view = pview::off;
+	bool structs = false;
 };
 inline pswitch g_switch{};
+
+struct sname {
+	const char* name;
+	bool pswitch::* on;
+	bool ray;
+};
+inline constexpr sname snames[] = {{"structures", &pswitch::structs, true}};
 
 inline void swargs(int argc, char** argv) noexcept {
 	for (int i = 1; i < argc; ++i) {
@@ -24,6 +32,22 @@ inline void swargs(int argc, char** argv) noexcept {
 
 		if (arg == "--norays")
 			rays::never = true;
+
+		if (arg == "--on") {
+			const std::string_view name = ++i < argc ? argv[i] : "";
+			const auto hit = std::ranges::find(snames, name, [](const sname& s) { return std::string_view{s.name}; });
+
+			if (hit != std::end(snames)) {
+				g_switch.*hit->on = true;
+				continue;
+			}
+
+			SDL_Log("--on: no switch called \"%.*s\", there are:", static_cast<int>(name.size()), name.data());
+			for (const sname& s : snames)
+				SDL_Log("  %s", s.name);
+
+			continue;
+		}
 
 		if (arg != "--view")
 			continue;
@@ -50,6 +74,12 @@ inline void swui() noexcept {
 		int v = static_cast<int>(std::to_underlying(g_switch.view));
 		if (ImGui::Combo("view", &v, pviewname, static_cast<int>(std::size(pviewname))))
 			g_switch.view = static_cast<pview>(v);
+
+		for (const sname& s : snames) {
+			ImGui::BeginDisabled(s.ray && !rays::on);
+			ImGui::Checkbox(s.name, &(g_switch.*s.on));
+			ImGui::EndDisabled();
+		}
 	}
 
 	ImGui::End();

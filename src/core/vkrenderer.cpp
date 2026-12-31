@@ -25,6 +25,7 @@
 #include <obs_bridge.hpp>
 #include <client/hooks.hpp>
 #include <anim/poolcard.hpp>
+#include <rend/structs.hpp>
 #include <rend/switches.hpp>
 
 // i ccba
@@ -1090,7 +1091,11 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 		}
 	}
 
+	rays::sclean(mvkobjs);
+
 	for (auto& dead : g_asset_death_row) {
+		rays::sfree(mvkobjs, dead.as, dead.asbuf);
+
 		if (dead.vbo.buffer != VK_NULL_HANDLE) {
 			vmaDestroyBuffer(mvkobjs.alloc, dead.vbo.buffer, dead.vbo.alloc);
 		}
@@ -1489,6 +1494,9 @@ void vkrenderer::commitspawn(rdev& mvkobjs, VkCommandBuffer c, model_manager::St
 
 		skinned[modelID] = it->second.isSkinned;
 
+		if (rays::on && !it->second.isSkinned)
+			rays::sborn(modelID, it->second);
+
 		if (defaultPool != model_manager::FALLBACK_POOL_HANDLE)
 			rig = it->second.rig.get();
 
@@ -1829,6 +1837,8 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		auto& dead = g_asset_death_row[i];
 
 		if (dead.framesRemaining == 0) {
+			rays::sfree(mvkobjs, dead.as, dead.asbuf);
+
 			if (dead.vbo.buffer != VK_NULL_HANDLE) {
 				vmaDestroyBuffer(mvkobjs.alloc, dead.vbo.buffer, dead.vbo.alloc);
 			}
@@ -1885,7 +1895,8 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 					deadAsset.vbo = it->second.geometryVBO;
 					deadAsset.textures = std::move(it->second.textures);
 
-					g_asset_death_row.push_back(std::move(deadAsset));
+					if (!rays::sdies(kill.modelID, deadAsset))
+						g_asset_death_row.push_back(std::move(deadAsset));
 
 					auto* deadCPUAsset = new model_manager::CPUModelAsset(std::move(it->second));
 					model_manager::g_cpuModels.erase(it);
@@ -2111,6 +2122,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	gm.stage(mstage::poolprep);
 	model_manager::parrive(mvkobjs, c);
+	rays::sarrive(mvkobjs, c);
 	uint32_t write_frame = rview::core::currentFrame;
 	uint32_t read_frame = (rview::core::currentFrame + rview::core::MAX_FRAMES_IN_FLIGHT - 1) % rview::core::MAX_FRAMES_IN_FLIGHT;
 
@@ -2135,6 +2147,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame);
 	model_manager::psweep();
 	model_manager::pflush(mvkobjs);
+	rays::sflush(mvkobjs, sw.structs);
 	gm.stage(mstage::assetsync);
 	sync_assets_to_gpu(c, mvkobjs);
 	gm.stage(mstage::record);

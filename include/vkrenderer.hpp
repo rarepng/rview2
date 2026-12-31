@@ -189,6 +189,8 @@ namespace vkrenderer {
 		std::vector<texdata> textures;
 		uint32_t bindlessID = 0xFFFFFFFF;
 		uint32_t framesRemaining = rview::core::MAX_FRAMES_IN_FLIGHT + 1;
+		VkAccelerationStructureKHR as = VK_NULL_HANDLE;
+		GpuBuffer asbuf;
 	};
 
 	struct KillPayload {
