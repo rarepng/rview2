@@ -250,8 +250,8 @@ void client::event(rvkbucket& mvkobjs, const SDL_Event& e) {
 					float mx, my;
 					SDL_GetMouseState(&mx, &my);
 					glm::vec4 viewport(0.0f, 0.0f, (float)mvkobjs.width, (float)mvkobjs.height);
-					glm::vec3 nearPt = glm::unProject(glm::vec3(mx, viewport.w - my, 0.0f), persviewproj[0], persviewproj[1], viewport);
-					glm::vec3 farPt = glm::unProject(glm::vec3(mx, viewport.w - my, 1.0f), persviewproj[0], persviewproj[1], viewport);
+					glm::vec3 nearPt = glm::unProjectZO(glm::vec3(mx, viewport.w - my, 1.0f), persviewproj[0], persviewproj[1], viewport);
+					glm::vec3 farPt = glm::unProjectZO(glm::vec3(mx, viewport.w - my, 0.0f), persviewproj[0], persviewproj[1], viewport);
 					glm::vec3 rayDir = glm::normalize(farPt - nearPt);
 					float t = (glm::abs(rayDir.y) > 0.001f) ? (0.0f - rview::core::camwpos.y) / rayDir.y : -1.0f;
 					glm::vec3 hitPos = (t > 0.0f && t <= 50.0f) ? (rview::core::camwpos + rayDir * t) : (rview::core::camwpos + rayDir * 50.0f);
@@ -342,8 +342,8 @@ static void movecam(rvkbucket& mvkobjs) {
 	if (can_raycast) {
 		glm::vec4 viewport(0.0f, 0.0f, (float)mvkobjs.width, (float)mvkobjs.height);
 
-		glm::vec3 nearPt = glm::unProject(glm::vec3(mx, viewport.w - my, 0.0f), persviewproj.at(0), persviewproj.at(1), viewport);
-		glm::vec3 farPt = glm::unProject(glm::vec3(mx, viewport.w - my, 1.0f), persviewproj.at(0), persviewproj.at(1), viewport);
+		glm::vec3 nearPt = glm::unProjectZO(glm::vec3(mx, viewport.w - my, 1.0f), persviewproj[0], persviewproj[1], viewport);
+		glm::vec3 farPt = glm::unProjectZO(glm::vec3(mx, viewport.w - my, 0.0f), persviewproj[0], persviewproj[1], viewport);
 
 		glm::vec3 d = glm::normalize(farPt - nearPt);
 

@@ -554,7 +554,7 @@ namespace race {
 		gcam = {pos, f, r, glm::cross(r, f), std::tan(fovy * 0.5f), aspect};
 
 		vkrenderer::persviewproj[0] = glm::lookAt(pos, tgt, cu);
-		vkrenderer::persviewproj[1] = glm::perspectiveZO(fovy, aspect, c.nearz, c.farz);
+		vkrenderer::persviewproj[1] = glm::perspectiveZO(fovy, aspect, c.farz, c.nearz);
 		rview::core::camwpos = pos;
 	}
 

@@ -448,12 +448,12 @@ namespace rays {
 
 			sadd(in);
 			SDL_Log("[rview2] structure of model %u: %u triangles, %.2f ms in a batch of %u, %.3f MB, %.3f MB compacted",
-				in.id,
-				in.ntris,
-				in.ms,
-				in.nbatch,
-				smb(in.before),
-				smb(in.buf.size));
+					in.id,
+					in.ntris,
+					in.ms,
+					in.nbatch,
+					smb(in.before),
+					smb(in.buf.size));
 
 			if (m.corpse) {
 				m.corpse->as = in.as;
@@ -475,8 +475,8 @@ namespace rays {
 		if (n == 0)
 			return;
 
-		constexpr VkPipelineStageFlags2 readers =
-			VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+		constexpr VkPipelineStageFlags2 readers = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+												  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 		sbarrier<VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, readers, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR>(c);
 	}
 
@@ -523,10 +523,10 @@ namespace rays {
 			return;
 
 		SDL_Log("[rview2] structures: %zu models, %zu triangles, %.3f MB, %.3f MB compacted, longest batch %.2f ms",
-			g_ssum.nmodels,
-			g_ssum.ntris,
-			smb(g_ssum.before),
-			smb(g_ssum.after),
-			g_ssum.ms);
+				g_ssum.nmodels,
+				g_ssum.ntris,
+				smb(g_ssum.before),
+				smb(g_ssum.after),
+				g_ssum.ms);
 	}
 }

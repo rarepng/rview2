@@ -459,7 +459,7 @@ namespace arpg3d {
 		const glm::vec3 camPos =
 			target + glm::vec3(0.0f, cfg.camY + g_rewindBlend * cfg.rewindDollyY, cfg.camZ + g_rewindBlend * cfg.rewindDollyZ) + shakeOff;
 		const glm::mat4 view = glm::lookAt(camPos, target + shakeOff, glm::vec3(0.0f, 1.0f, 0.0f));
-		const glm::mat4 proj = glm::perspectiveZO(glm::radians(camFov), g_viewW / g_viewH, nearZ, farZ);
+		const glm::mat4 proj = glm::perspectiveZO(glm::radians(camFov), g_viewW / g_viewH, farZ, nearZ);
 
 		g_vp = proj * view;
 		g_invVP = glm::inverse(g_vp);
@@ -691,8 +691,8 @@ namespace arpg3d {
 		}
 		const float ndcX = (2.0f * mx / g_winW) - 1.0f;
 		const float ndcY = 1.0f - (2.0f * my / g_winH);
-		glm::vec4 pNear = g_invVP * glm::vec4(ndcX, ndcY, 0.0f, 1.0f);
-		glm::vec4 pFar = g_invVP * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+		glm::vec4 pNear = g_invVP * glm::vec4(ndcX, ndcY, 1.0f, 1.0f);
+		glm::vec4 pFar = g_invVP * glm::vec4(ndcX, ndcY, 0.0f, 1.0f);
 		if (std::abs(pNear.w) < 1e-6f || std::abs(pFar.w) < 1e-6f) {
 			return {0.0f, 0.0f};
 		}

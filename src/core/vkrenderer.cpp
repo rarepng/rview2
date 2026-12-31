@@ -1172,13 +1172,13 @@ void vkrenderer::setsize(rvkbucket& mvkobjs, unsigned int w, unsigned int h) {
 	mvkobjs.height = h;
 
 	if (!w || !h)
-		persviewproj.at(1) = glm::perspective(glm::radians(static_cast<float>(mvkobjs.schain.extent.width)),
-											  static_cast<float>(mvkobjs.schain.extent.height) / static_cast<float>(mvkobjs.height),
-											  1.0f,
-											  2.0f);
+		persviewproj.at(1) = glm::perspectiveZO(glm::radians(static_cast<float>(mvkobjs.schain.extent.width)),
+												static_cast<float>(mvkobjs.schain.extent.height) / static_cast<float>(mvkobjs.height),
+												2.0f,
+												1.0f);
 	else
 		persviewproj.at(1) =
-			glm::perspective(rview::core::fov, static_cast<float>(mvkobjs.width) / static_cast<float>(mvkobjs.height), 0.002f, 2000.0f);
+			glm::perspectiveZO(rview::core::fov, static_cast<float>(mvkobjs.width) / static_cast<float>(mvkobjs.height), 2000.0f, 0.002f);
 }
 bool vkrenderer::create_obs_target(rvkbucket& mvkobjs) {
 	if (!mvkobjs.feed)
@@ -2195,13 +2195,10 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	if (rready) {
 		rshare(rres::rows, top->rows.buffer);
 
-		currentgraph.add_pass(mpass::rows, {{rres::rows, ruse::cwrite}}, [c, top, rowp, ninst] {
-			rays::trows(c, *top, rowp, ninst, rview::core::currentFrame);
-		});
+		currentgraph.add_pass(
+			mpass::rows, {{rres::rows, ruse::cwrite}}, [c, top, rowp, ninst] { rays::trows(c, *top, rowp, ninst, rview::core::currentFrame); });
 
-		currentgraph.add_pass(mpass::top, {{rres::rows, ruse::bread}, {rres::top, ruse::bwrite}}, [c, top, ninst] {
-			rays::tbuild(c, *top, ninst);
-		});
+		currentgraph.add_pass(mpass::top, {{rres::rows, ruse::bread}, {rres::top, ruse::bwrite}}, [c, top, ninst] { rays::tbuild(c, *top, ninst); });
 	}
 
 	const auto bscope = [&mvkobjs, &pic, c](VkAttachmentLoadOp load, bool z) {
@@ -2231,7 +2228,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		depth_attach.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
 		depth_attach.loadOp = load;
 		depth_attach.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-		depth_attach.clearValue = {.depthStencil = {1.0f, 0}};
+		depth_attach.clearValue = {.depthStencil = {0.0f, 0}};
 
 		VkRenderingInfo render_info{};
 		render_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
