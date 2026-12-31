@@ -13,8 +13,8 @@
 #include <dbg/metrics.hpp>
 #include <tracy/Tracy.hpp>
 
-enum struct rres : uint8_t { colour, depth, draws, ndraws, insts, count };
-enum struct ruse : uint8_t { cread, cwrite, vread, pread, indirect, target, ztest, count };
+enum struct rres : uint8_t { colour, depth, draws, ndraws, insts, rows, top, count };
+enum struct ruse : uint8_t { cread, cwrite, vread, pread, indirect, target, ztest, bread, bwrite, pray, cray, count };
 
 struct rhow {
 	VkPipelineStageFlags2 stage;
@@ -37,11 +37,18 @@ inline constexpr rhow rhows[] = {
 	 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
 	 VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
 	 true},
+	{VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_SHADER_READ_BIT, VK_IMAGE_LAYOUT_UNDEFINED, false},
+	{VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+	 VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+	 VK_IMAGE_LAYOUT_UNDEFINED,
+	 true},
+	{VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR, VK_IMAGE_LAYOUT_UNDEFINED, false},
+	{VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR, VK_IMAGE_LAYOUT_UNDEFINED, false},
 };
 static_assert(std::size(rhows) == std::to_underlying(ruse::count));
 
-inline constexpr VkAccessFlags2 rwbits =
-	VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+inline constexpr VkAccessFlags2 rwbits = VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+										 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
 
 struct rstate {
 	VkImage img = VK_NULL_HANDLE;
@@ -67,6 +74,10 @@ inline void rbuf(rres r, VkBuffer buf) noexcept {
 	g_res[std::to_underlying(r)] = rstate{.buf = buf};
 }
 
+inline void rshare(rres r, VkBuffer buf) noexcept {
+	g_res[std::to_underlying(r)].buf = buf;
+}
+
 struct rneed {
 	rres res;
 	ruse use;
@@ -75,6 +86,7 @@ struct rneed {
 inline void rplace(VkCommandBuffer c, const std::inplace_vector<rneed, 12>& needs) noexcept {
 	std::inplace_vector<VkImageMemoryBarrier2, 12> imgs;
 	std::inplace_vector<VkBufferMemoryBarrier2, 12> bufs;
+	std::inplace_vector<VkMemoryBarrier2, 12> mems;
 
 	for (const auto [res, use] : needs) {
 		const rhow& h = rhows[std::to_underlying(use)];
@@ -98,6 +110,13 @@ inline void rplace(VkCommandBuffer c, const std::inplace_vector<rneed, 12>& need
 															   .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
 															   .image = s.img,
 															   .subresourceRange = {s.aspect, 0, 1, 0, 1}});
+			else if (s.buf == VK_NULL_HANDLE)
+				mems.unchecked_push_back(VkMemoryBarrier2{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+														  .pNext = nullptr,
+														  .srcStageMask = from,
+														  .srcAccessMask = s.waccess,
+														  .dstStageMask = h.stage,
+														  .dstAccessMask = h.access});
 			else
 				bufs.unchecked_push_back(VkBufferMemoryBarrier2{.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
 																.pNext = nullptr,
@@ -127,10 +146,12 @@ inline void rplace(VkCommandBuffer c, const std::inplace_vector<rneed, 12>& need
 			s.layout = h.layout;
 	}
 
-	if (imgs.empty() && bufs.empty())
+	if (imgs.empty() && bufs.empty() && mems.empty())
 		return;
 
 	VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+	dep.memoryBarrierCount = static_cast<uint32_t>(mems.size());
+	dep.pMemoryBarriers = mems.data();
 	dep.bufferMemoryBarrierCount = static_cast<uint32_t>(bufs.size());
 	dep.pBufferMemoryBarriers = bufs.data();
 	dep.imageMemoryBarrierCount = static_cast<uint32_t>(imgs.size());

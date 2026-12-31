@@ -2,6 +2,7 @@
 #include <SDL3/SDL_log.h>
 #include <core/rvk.hpp>
 #include <cstdint>
+#include <glm/glm.hpp>
 #include <inplace_vector>
 #include <utility>
 #include <vector>
@@ -20,6 +21,10 @@ namespace rays {
 	inline PFN_vkCmdBuildAccelerationStructuresKHR fbuild = nullptr;
 	inline PFN_vkCmdWriteAccelerationStructuresPropertiesKHR fprops = nullptr;
 	inline PFN_vkCmdCopyAccelerationStructureKHR fcopy = nullptr;
+
+	inline glm::uvec2 lohi(VkDeviceAddress a) noexcept {
+		return {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32)};
+	}
 
 	inline void want(vkb::PhysicalDevice& gpu) noexcept {
 		if (never)

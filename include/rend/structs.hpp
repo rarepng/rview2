@@ -59,8 +59,14 @@ namespace rays {
 		float ms = 0.0f;
 	};
 
+	struct sset {
+		uint32_t id;
+		VkDeviceAddress addr;
+	};
+
 	inline std::unordered_map<uint32_t, smodel> g_smodels;
 	inline std::vector<uint32_t> g_swaiting;
+	inline std::vector<sset> g_ssets;
 	inline lfmpmc<sres, 1024> g_sin;
 	inline std::atomic<bool> g_sbusy{false};
 	inline ssum g_ssum;
@@ -112,6 +118,15 @@ namespace rays {
 		g_ssum.before += in.before;
 		g_ssum.after += in.buf.size;
 		g_ssum.ms = std::max(g_ssum.ms, in.ms);
+	}
+
+	inline void snote(uint32_t id, VkDeviceAddress addr) {
+		const auto it = std::ranges::find(g_ssets, id, &sset::id);
+
+		if (it == g_ssets.end())
+			g_ssets.push_back({id, addr});
+		else
+			it->addr = addr;
 	}
 
 	inline void sborn(uint32_t id, model_manager::CPUModelAsset& asset) {
@@ -452,6 +467,9 @@ namespace rays {
 			m.buf = in.buf;
 			m.addr = in.addr;
 			m.state = in.as == VK_NULL_HANDLE ? sstate::lost : sstate::card;
+
+			if (in.as != VK_NULL_HANDLE)
+				snote(in.id, in.addr);
 		}
 
 		if (n == 0)
@@ -475,6 +493,9 @@ namespace rays {
 			return true;
 		}
 
+		if (m.as != VK_NULL_HANDLE)
+			snote(id, 0);
+
 		dead.as = m.as;
 		dead.asbuf = m.buf;
 		g_smodels.erase(it);
@@ -495,6 +516,7 @@ namespace rays {
 		}
 
 		g_smodels.clear();
+		g_ssets.clear();
 		g_swaiting.clear();
 
 		if (g_ssum.nmodels == 0)

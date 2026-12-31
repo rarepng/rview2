@@ -9,8 +9,8 @@
 #include <utility>
 #include "../../shaders/shared.h"
 
-enum struct pview : uint32_t { off = 0, depth = VIEWDEPTH, count };
-inline constexpr const char* pviewname[] = {"off", "depth"};
+enum struct pview : uint32_t { off = 0, depth = VIEWDEPTH, rays = VIEWRAYS, count };
+inline constexpr const char* pviewname[] = {"off", "depth", "rays"};
 static_assert(std::size(pviewname) == std::to_underlying(pview::count));
 
 struct pswitch {
@@ -72,7 +72,7 @@ inline void swui() noexcept {
 
 	if (ImGui::Begin("passes")) {
 		int v = static_cast<int>(std::to_underlying(g_switch.view));
-		if (ImGui::Combo("view", &v, pviewname, static_cast<int>(std::size(pviewname))))
+		if (ImGui::Combo("view", &v, pviewname, static_cast<int>(rays::on ? std::size(pviewname) : std::to_underlying(pview::rays))))
 			g_switch.view = static_cast<pview>(v);
 
 		for (const sname& s : snames) {

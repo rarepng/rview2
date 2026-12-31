@@ -866,6 +866,7 @@ namespace model_manager {
 			g_scene.modelIDs[dense_idx] = modelID;
 			g_scene.poolHandles[dense_idx] = FALLBACK_POOL_HANDLE;
 			g_scene.tints[dense_idx] = 0xFFFFFFFFu;
+			g_scene.flags[dense_idx] = 0;
 
 			is_visible[dense_idx] = true;
 			shown[dense_idx] = {};
@@ -926,6 +927,7 @@ namespace model_manager {
 				g_scene.modelIDs[deleted_dense_idx] = g_scene.modelIDs[last_dense_idx];
 				g_scene.poolHandles[deleted_dense_idx] = g_scene.poolHandles[last_dense_idx];
 				g_scene.tints[deleted_dense_idx] = g_scene.tints[last_dense_idx];
+				g_scene.flags[deleted_dense_idx] = g_scene.flags[last_dense_idx];
 
 				is_visible[deleted_dense_idx] = is_visible[last_dense_idx];
 				morph_weight_offsets[deleted_dense_idx] = morph_weight_offsets[last_dense_idx];
@@ -945,6 +947,14 @@ namespace model_manager {
 			free_indices.push_back(e.index());
 
 			g_scene.entity_count.fetch_sub(1, std::memory_order_relaxed);
+		}
+
+		inline void noshadow(Entity e, bool off) {
+			if (!is_valid(e))
+				return;
+
+			uint32_t& flags = g_scene.flags[sparse[e.index()]];
+			flags = off ? flags | ENOSHADOW : flags & ~ENOSHADOW;
 		}
 
 		template <typename F> [[gnu::always_inline]] inline void eachvis(F&& f) const {

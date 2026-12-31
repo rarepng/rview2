@@ -9,6 +9,8 @@
 namespace playout {
 	inline VkPipeline skinnedpline = VK_NULL_HANDLE;
 	inline pline::lpline viewpline;
+	inline pline::lpline rowpline;
+	inline pline::lpline rayview;
 
 	inline bool init_pipelines(rvkbucket& objs) {
 		// hardcoded shaders
@@ -29,9 +31,20 @@ namespace playout {
 						   p,
 						   {.vx = "shaders/fx.spv", .px = "shaders/dv.spv", .colours = {objs.cformat}, .cull = VK_CULL_MODE_NONE});
 	}
+	inline bool mkrows(rvkbucket& objs, VkPipeline& p) noexcept {
+		return pline::initcompute(objs, rview::core::globalPipelineLayout, p, "shaders/rw.spv");
+	}
+	inline bool mkrays(rvkbucket& objs, VkPipeline& p) noexcept {
+		return pline::init(objs,
+						   rview::core::globalPipelineLayout,
+						   p,
+						   {.vx = "shaders/fx.spv", .px = "shaders/rv.spv", .colours = {objs.cformat}, .cull = VK_CULL_MODE_NONE});
+	}
 	inline void cleanup_pipelines(rdev& objs) {
 		pline::cleanup(objs, skinnedpline);
 		pline::cleanup(objs, viewpline);
+		pline::cleanup(objs, rowpline);
+		pline::cleanup(objs, rayview);
 		pline::cleanup(objs, rview::core::globalcullpline);
 	}
 	inline bool init_bindless(rdev& objs) {

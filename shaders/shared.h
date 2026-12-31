@@ -10,6 +10,7 @@
 using svec2 = glm::vec2;
 using svec3 = glm::vec3;
 using svec4 = glm::vec4;
+using suvec2 = glm::uvec2;
 using smat4 = glm::mat4;
 using squat = glm::quat;
 
@@ -20,6 +21,7 @@ using squat = glm::quat;
 typedef float2 svec2;
 typedef float3 svec3;
 typedef float4 svec4;
+typedef uint2 suvec2;
 typedef float4x4 smat4;
 typedef float4 squat;
 
@@ -77,7 +79,8 @@ struct SALIGN GPUEntityState {
 	svec3 position;
 	uint32_t tint; // dbg counterpart ^^^^^^
 	squat rotation;
-	svec4 scale;
+	svec3 scale;
+	uint32_t flags;
 	uint32_t modelID;
 	uint32_t jointOffset;
 	uint32_t isSkinned;
@@ -155,10 +158,23 @@ struct ModelMetadata {
 #endif
 };
 
+struct srow {
+	svec4 r0;
+	svec4 r1;
+	svec4 r2;
+	uint32_t idmask;
+	uint32_t offflags;
+	suvec2 addr;
+};
+
 struct vkpushconstants {
 	uint32_t stride;
 	uint32_t frameIndex;
 	uint32_t mode;
+	uint32_t _pad;
+	suvec2 rows;
+	suvec2 table;
+	suvec2 top;
 };
 
 struct SALIGN cams {
@@ -177,16 +193,22 @@ SCONST uint32_t MAXDRAWS = 100000;
 SCONST uint32_t MAXMODELPRIMS = 1024;
 SCONST uint32_t TEXDEPTH = 32767;
 SCONST uint32_t VIEWDEPTH = 1;
+SCONST uint32_t ENOSHADOW = 1;
+SCONST uint32_t RAYCAM = 1;
+SCONST uint32_t RAYSHADOW = 2;
+SCONST uint32_t VIEWRAYS = 2;
 
 #ifdef __cplusplus
 static_assert(sizeof(MaterialData) == 128 && offsetof(MaterialData, normalScale) == 60 && offsetof(MaterialData, sheenRoughnessFactor) == 92);
 static_assert(sizeof(GPUInstanceData) == 160 && offsetof(GPUInstanceData, tint) == 140);
-static_assert(sizeof(GPUEntityState) == 64 && offsetof(GPUEntityState, tint) == 12 && offsetof(GPUEntityState, rotation) == 16);
+static_assert(sizeof(GPUEntityState) == 64 && offsetof(GPUEntityState, tint) == 12 && offsetof(GPUEntityState, rotation) == 16 &&
+			  offsetof(GPUEntityState, flags) == 44);
 static_assert(sizeof(DualQuatScale) == 48);
 static_assert(sizeof(PrimitiveMetadata) == 100);
 static_assert(sizeof(ModelMetadata) == 32);
 static_assert(sizeof(cams) == 224 && offsetof(cams, camPos) == 128 && offsetof(cams, invrel) == 144 && offsetof(cams, screen) == 208);
-static_assert(sizeof(vkpushconstants) == 12);
+static_assert(sizeof(srow) == 64 && offsetof(srow, idmask) == 48 && offsetof(srow, addr) == 56);
+static_assert(sizeof(vkpushconstants) == 40 && offsetof(vkpushconstants, rows) == 16 && offsetof(vkpushconstants, top) == 32);
 #endif
 
 #endif

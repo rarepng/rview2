@@ -36,31 +36,7 @@ struct PBRInfo {
 
 
 
-float4x4 buildTransform(float3 pos, float4 q, float3 s) {
-  float qxx = q.x * q.x; float qyy = q.y * q.y; float qzz = q.z * q.z;
-  float qxz = q.x * q.z; float qxy = q.x * q.y; float qyz = q.y * q.z;
-  float qwx = q.w * q.x; float qwy = q.w * q.y; float qwz = q.w * q.z;
 
-  float4x4 m;
-  m[0][0] = (1.0 - 2.0 * (qyy + qzz)) * s.x;
-  m[1][0] = (2.0 * (qxy + qwz))       * s.x;
-  m[2][0] = (2.0 * (qxz - qwy))       * s.x;
-  m[3][0] = 0.0;
-  m[0][1] = (2.0 * (qxy - qwz))       * s.y;
-  m[1][1] = (1.0 - 2.0 * (qxx + qzz)) * s.y;
-  m[2][1] = (2.0 * (qyz + qwx))       * s.y;
-  m[3][1] = 0.0;
-  m[0][2] = (2.0 * (qxz + qwy))       * s.z;
-  m[1][2] = (2.0 * (qyz - qwx))       * s.z;
-  m[2][2] = (1.0 - 2.0 * (qxx + qyy)) * s.z;
-  m[3][2] = 0.0;
-  m[0][3] = pos.x; 
-  m[1][3] = pos.y; 
-  m[2][3] = pos.z; 
-  m[3][3] = 1.0;
-  
-  return m;
-}
 
 
 float3x3 getNormalMatrix(float4x4 worldTransform) {
@@ -659,7 +635,7 @@ void cxmain(uint3 threadID: SV_DispatchThreadID) {
   GPUEntityState state = entityStates[pc.frameIndex][instanceID];
   if (state.modelID == 0xFFFFFFFF) return;
 
-  float4x4 worldTransform = buildTransform(state.position, state.rotation, state.scale.xyz);
+  float4x4 worldTransform = buildTransform(state.position, state.rotation, state.scale);
   
   float3x3 norm3x3 = getNormalMatrix(worldTransform);
   float4x4 normalTransform = {

@@ -761,7 +761,7 @@ function(add_shader)
 			"${SPV_OUTPUT}"
 			-depfile
 			"${SPV_OUTPUT}.d"
-		DEPENDS "${SHADER_SOURCE}" shaders/shared.h shaders/binds.slang
+		DEPENDS "${SHADER_SOURCE}" shaders/shared.h shaders/binds.slang shaders/hit.slang
 		DEPFILE "${SPV_OUTPUT}.d"
 		VERBATIM
 		COMMAND_EXPAND_LISTS
@@ -776,6 +776,8 @@ add_shader(SOURCE red.slang ENTRY cxmain STAGE compute OUTPUT_NAME cx.spv)
 # add_shader(SOURCE dbg.slang ENTRY cxmain STAGE compute OUTPUT_NAME cx.spv)
 add_shader(SOURCE view.slang ENTRY fxmain STAGE vertex OUTPUT_NAME fx.spv)
 add_shader(SOURCE view.slang ENTRY dvmain STAGE pixel OUTPUT_NAME dv.spv)
+add_shader(SOURCE rays.slang ENTRY rowmain STAGE compute OUTPUT_NAME rw.spv)
+add_shader(SOURCE rays.slang ENTRY rvmain STAGE pixel OUTPUT_NAME rv.spv)
 
 add_custom_target(shaders_tar ALL DEPENDS ${ALL_SHADER_SPV_FILES})
 

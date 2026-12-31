@@ -25,6 +25,7 @@
 #include <obs_bridge.hpp>
 #include <client/hooks.hpp>
 #include <anim/poolcard.hpp>
+#include <rend/top.hpp>
 #include <rend/structs.hpp>
 #include <rend/switches.hpp>
 
@@ -657,7 +658,8 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 		e.position = g_scene.worldPositions[i];
 		e.tint = g_scene.tints[i];
 		e.rotation = g_scene.rotations[i];
-		e.scale = glm::vec4(g_scene.scales[i], 1.0f);
+		e.scale = g_scene.scales[i];
+		e.flags = g_scene.flags[i];
 		e.modelID = id;
 		e.morphWeightOffset = model_manager::g_registry.morph_weight_offsets[i];
 
@@ -1092,6 +1094,7 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 	}
 
 	rays::sclean(mvkobjs);
+	rays::tclean(mvkobjs);
 
 	for (auto& dead : g_asset_death_row) {
 		rays::sfree(mvkobjs, dead.as, dead.asbuf);
@@ -2147,7 +2150,8 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame);
 	model_manager::psweep();
 	model_manager::pflush(mvkobjs);
-	rays::sflush(mvkobjs, sw.structs);
+	const bool traced = rays::on && sw.view == pview::rays;
+	rays::sflush(mvkobjs, sw.structs || traced);
 	gm.stage(mstage::assetsync);
 	sync_assets_to_gpu(c, mvkobjs);
 	gm.stage(mstage::record);
@@ -2182,6 +2186,23 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	rbuf(rres::draws, rview::core::g_indirectCommandBuffers[rview::core::currentFrame].buffer);
 	rbuf(rres::ndraws, rview::core::g_indirectCountBuffers.buffer);
 	rbuf(rres::insts, rview::core::globalInstanceBuffers[rview::core::currentFrame].buffer);
+
+	rays::ttop* const top = traced ? rays::tget(mvkobjs) : nullptr;
+	const VkPipeline rowp = traced ? pline::pget(mvkobjs, playout::rowpline, playout::mkrows) : VK_NULL_HANDLE;
+	const VkPipeline rayp = traced ? pline::pget(mvkobjs, playout::rayview, playout::mkrays) : VK_NULL_HANDLE;
+	const bool rready = top != nullptr && rowp != VK_NULL_HANDLE && rayp != VK_NULL_HANDLE;
+
+	if (rready) {
+		rshare(rres::rows, top->rows.buffer);
+
+		currentgraph.add_pass(mpass::rows, {{rres::rows, ruse::cwrite}}, [c, top, rowp, ninst] {
+			rays::trows(c, *top, rowp, ninst, rview::core::currentFrame);
+		});
+
+		currentgraph.add_pass(mpass::top, {{rres::rows, ruse::bread}, {rres::top, ruse::bwrite}}, [c, top, ninst] {
+			rays::tbuild(c, *top, ninst);
+		});
+	}
 
 	const auto bscope = [&mvkobjs, &pic, c](VkAttachmentLoadOp load, bool z) {
 		VkViewport viewport{};
@@ -2296,11 +2317,14 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			vkCmdEndRendering(c);
 		});
 
-	const VkPipeline viewp = sw.view == pview::off ? VK_NULL_HANDLE : pline::pget(mvkobjs, playout::viewpline, playout::mkview);
+	const bool plain = sw.view != pview::off && sw.view != pview::rays;
+	const VkPipeline viewp = plain ? pline::pget(mvkobjs, playout::viewpline, playout::mkview) : rready ? rayp : VK_NULL_HANDLE;
 
 	if (viewp != VK_NULL_HANDLE) {
 		currentgraph.add_pass(
-			mpass::view, {{rres::colour, ruse::target}, {rres::depth, ruse::pread}}, [&bscope, c, viewp, mode = std::to_underlying(sw.view)] {
+			mpass::view,
+			{{rres::colour, ruse::target}, rready ? rneed{rres::top, ruse::pray} : rneed{rres::depth, ruse::pread}},
+			[&bscope, c, viewp, mode = std::to_underlying(sw.view), taddr = rready ? rays::lohi(top->addr) : glm::uvec2{}] {
 				bscope(VK_ATTACHMENT_LOAD_OP_LOAD, false);
 
 				vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, viewp);
@@ -2310,6 +2334,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 				vkpushconstants pc_view{};
 				pc_view.frameIndex = rview::core::currentFrame;
 				pc_view.mode = mode;
+				pc_view.top = taddr;
 				vkCmdPushConstants(c,
 								   rview::core::globalPipelineLayout,
 								   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
