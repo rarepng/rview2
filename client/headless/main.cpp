@@ -15,6 +15,7 @@
 #include <cstring>
 #include <string_view>
 #include <vector>
+#include <rend/switches.hpp>
 
 struct hcfg {
 	VkExtent2D ext{1920, 1080};
@@ -185,6 +186,7 @@ static SDL_Tray* mtray() {
 int main(int argc, char** argv) {
 	gm.mark(mmark::mainentry);
 	gm.bargs(argc, argv);
+	swargs(argc, argv);
 	gm.wkind(3);
 	rdebug::set_thread_name("main");
 

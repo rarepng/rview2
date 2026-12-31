@@ -12,6 +12,7 @@
 #include <imgui.h>
 #include <cinttypes>
 #include <cstdint>
+#include <rend/switches.hpp>
 
 namespace {
 
@@ -394,7 +395,8 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 	if (gsnap) {
 		arpgui::draw(gsnap->s, galpha, gtun, gviewcfg);
 
-
+		
+		swui();
 		arpgui::asks a{};
 		arpgui::panels(gsnap->s, gtun, gshown, a);
 		arpgui::cheats(gsnap->s, gtun, gcheat, a);

@@ -8,37 +8,35 @@
 
 namespace playout {
 	inline VkPipeline skinnedpline = VK_NULL_HANDLE;
-	inline VkPipeline skinnedplineuint = VK_NULL_HANDLE;
+	inline pline::lpline viewpline;
 
 	inline bool init_pipelines(rvkbucket& objs) {
 		// hardcoded shaders
 		if (!pline::init(objs,
 						 rview::core::globalPipelineLayout,
 						 skinnedpline,
-						 VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-						 std::vector<std::string_view>{"shaders/vx.spv", "shaders/px.spv"},
-						 objs.cformat,
-						 objs.rddepthformat))
+						 {.vx = "shaders/vx.spv",
+						  .px = "shaders/px.spv",
+						  .colours = {objs.cformat},
+						  .depth = objs.rddepthformat,
+						  .blend = true}))
 			return false;
 
-		if (!pline::init(objs,
-						 rview::core::globalPipelineLayout,
-						 skinnedplineuint,
-						 VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-						 std::vector<std::string_view>{"shaders/vx.spv", "shaders/px.spv"},
-						 objs.cformat,
-						 objs.rddepthformat))
-			return false;
-
-		if (!pline::initcompute(
-				objs, rview::core::globalPipelineLayout, rview::core::globalcullpline, std::vector<std::string_view>{"shaders/cx.spv"}))
+		if (!pline::initcompute(objs, rview::core::globalPipelineLayout, rview::core::globalcullpline, "shaders/cx.spv"))
 			return false;
 
 		return true;
 	}
+	inline bool mkview(rvkbucket& objs, VkPipeline& p) noexcept {
+		return pline::init(
+			objs,
+			rview::core::globalPipelineLayout,
+			p,
+			{.vx = "shaders/fx.spv", .px = "shaders/dv.spv", .colours = {objs.cformat}, .cull = VK_CULL_MODE_NONE});
+	}
 	inline void cleanup_pipelines(rdev& objs) {
 		pline::cleanup(objs, skinnedpline);
-		pline::cleanup(objs, skinnedplineuint);
+		pline::cleanup(objs, viewpline);
 		pline::cleanup(objs, rview::core::globalcullpline);
 	}
 	inline bool init_bindless(rdev& objs) {

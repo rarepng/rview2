@@ -18,6 +18,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <rend/switches.hpp>
 
 using vkrenderer::g_dropCounter;
 using vkrenderer::navmesh;
@@ -384,6 +385,7 @@ void client::frame(rvkbucket& mvkobjs) {
 }
 
 void client::ui(rvkbucket& mvkobjs, VkCommandBuffer c) {
+	swui();
 	ui::createdbgframe(mvkobjs);
 	ui::createdropwidget(mvkobjs, c);
 }

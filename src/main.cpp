@@ -10,6 +10,7 @@
 #include <dbg/trace.hpp>
 #include <SDL3/SDL_main.h>
 #include <unistd.h>
+#include <rend/switches.hpp>
 
 
 [[gnu::force_align_arg_pointer]]
@@ -23,6 +24,7 @@ int main(int c, char** v) {
 
 	gm.mark(mmark::mainentry);
 	gm.bargs(c, v);
+	swargs(c, v);
 	gm.wkind(3);
 	std::unique_ptr<rvkbucket> mvk = std::make_unique<rvkbucket>();
 	rdebug::set_thread_name("main");

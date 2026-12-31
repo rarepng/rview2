@@ -158,6 +158,7 @@ struct ModelMetadata {
 struct vkpushconstants {
 	uint32_t stride;
 	uint32_t frameIndex;
+	uint32_t mode;
 };
 
 struct SALIGN cams {
@@ -165,6 +166,8 @@ struct SALIGN cams {
 	smat4 projection;
 	svec3 camPos;
 	float _pad;
+	smat4 invrel;
+	svec4 screen;
 };
 
 SCONST uint32_t ALPHASOLID = 0;
@@ -172,6 +175,8 @@ SCONST uint32_t ALPHACUT = 1;
 SCONST uint32_t ALPHABLEND = 2;
 SCONST uint32_t MAXDRAWS = 100000;
 SCONST uint32_t MAXMODELPRIMS = 1024;
+SCONST uint32_t TEXDEPTH = 32767;
+SCONST uint32_t VIEWDEPTH = 1;
 
 #ifdef __cplusplus
 static_assert(sizeof(MaterialData) == 128 && offsetof(MaterialData, normalScale) == 60 && offsetof(MaterialData, sheenRoughnessFactor) == 92);
@@ -180,8 +185,8 @@ static_assert(sizeof(GPUEntityState) == 64 && offsetof(GPUEntityState, tint) == 
 static_assert(sizeof(DualQuatScale) == 48);
 static_assert(sizeof(PrimitiveMetadata) == 100);
 static_assert(sizeof(ModelMetadata) == 32);
-static_assert(sizeof(cams) == 144 && offsetof(cams, camPos) == 128);
-static_assert(sizeof(vkpushconstants) == 8);
+static_assert(sizeof(cams) == 224 && offsetof(cams, camPos) == 128 && offsetof(cams, invrel) == 144 && offsetof(cams, screen) == 208);
+static_assert(sizeof(vkpushconstants) == 12);
 #endif
 
 #endif

@@ -51,6 +51,9 @@ namespace vkshader {
 		std::string shadertxt;
 		shadertxt = vkshader::loadfiletostr_sdl(filename);
 
+		if (shadertxt.empty())
+			return VK_NULL_HANDLE;
+
 		VkShaderModuleCreateInfo shadercreateinfo{};
 		shadercreateinfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
 		shadercreateinfo.codeSize = shadertxt.size();

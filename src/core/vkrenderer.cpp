@@ -25,6 +25,7 @@
 #include <obs_bridge.hpp>
 #include <client/hooks.hpp>
 #include <anim/poolcard.hpp>
+#include <rend/switches.hpp>
 
 // i ccba
 inline void jdump() noexcept {
@@ -319,6 +320,23 @@ static uint32_t g_gpuStamps[rview::core::MAX_FRAMES_IN_FLIGHT] = {};
 static mpass g_gpuPasses[rview::core::MAX_FRAMES_IN_FLIGHT][NSTAMP - 1] = {};
 static uint64_t g_lastVmemSample = 0;
 
+static void wpics(rvkbucket& mvkobjs) {
+	VkDescriptorImageInfo zinfo{};
+	zinfo.sampler = mvkobjs.samplerz[0];
+	zinfo.imageView = mvkobjs.rddepthimageview;
+	zinfo.imageLayout = VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL;
+
+	VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+	write.dstSet = rview::core::globalBindlessSet;
+	write.dstBinding = 0;
+	write.dstArrayElement = TEXDEPTH;
+	write.descriptorCount = 1;
+	write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	write.pImageInfo = &zinfo;
+
+	vkUpdateDescriptorSets(mvkobjs.vkdevice.device, 1, &write, 0, nullptr);
+}
+
 
 bool vkrenderer::init(rvkbucket& mvkobjs) {
 	std::srand(static_cast<int>(time(NULL)));
@@ -417,6 +435,8 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 
 	if (!init_global_samplers(mvkobjs))
 		return false;
+
+	wpics(mvkobjs);
 
 	if (!init_dummy_textures(mvkobjs, mvkobjs.cpools_graphics.at(0)))
 		return false;
@@ -790,7 +810,7 @@ bool vkrenderer::createdepthbuffer(rvkbucket& mvkobjs) {
 	depthimginfo.arrayLayers = 1;
 	depthimginfo.samples = VK_SAMPLE_COUNT_1_BIT;
 	depthimginfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-	depthimginfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+	depthimginfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
 
 	VmaAllocationCreateInfo depthallocinfo{};
 	depthallocinfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;
@@ -876,6 +896,7 @@ bool vkrenderer::recreateswapchain(rvkbucket& mvkobjs) {
 		return false;
 	}
 
+	wpics(mvkobjs);
 	setsize(mvkobjs, mvkobjs.width, mvkobjs.height);
 	return true;
 }
@@ -1859,6 +1880,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	client::frame(mvkobjs);
+	const pswitch sw = g_switch;
 
 	gm.stage(mstage::statechg);
 	rview::core::global_frame_counter.fetch_add(1, std::memory_order_relaxed);
@@ -2095,13 +2117,6 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	sync_assets_to_gpu(c, mvkobjs);
 	gm.stage(mstage::record);
 
-	{
-		const cams cam{.view = persviewproj[0], .projection = persviewproj[1], .camPos = rview::core::camwpos, ._pad = 0.0f};
-		std::memcpy(rview::core::globalCameraUBO[rview::core::currentFrame].mapped_data, &cam, sizeof(cam));
-
-		vmaFlushAllocation(mvkobjs.alloc, rview::core::globalCameraUBO[rview::core::currentFrame].alloc, 0, VK_WHOLE_SIZE);
-	}
-
 	const rpic pic = [&] {
 		if constexpr (W)
 			return rpic{mvkobjs.schainimgs.at(imgidx), mvkobjs.schainimgviews.at(imgidx), mvkobjs.schain.extent, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
@@ -2110,50 +2125,74 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}();
 	gm.fsize(pic.ext.width, pic.ext.height);
 
+	{
+		smat4 rel = persviewproj[0];
+		rel[3] = svec4{0.0f, 0.0f, 0.0f, 1.0f};
+		const svec2 ext{static_cast<float>(pic.ext.width), static_cast<float>(pic.ext.height)};
+
+		const cams cam{.view = persviewproj[0],
+					   .projection = persviewproj[1],
+					   .camPos = rview::core::camwpos,
+					   ._pad = 0.0f,
+					   .invrel = glm::inverse(persviewproj[1] * rel),
+					   .screen = svec4{ext, 1.0f / ext}};
+		std::memcpy(rview::core::globalCameraUBO[rview::core::currentFrame].mapped_data, &cam, sizeof(cam));
+
+		vmaFlushAllocation(mvkobjs.alloc, rview::core::globalCameraUBO[rview::core::currentFrame].alloc, 0, VK_WHOLE_SIZE);
+	}
+
 	// let that sync in
-	currentgraph.add_pass(mpass::syncs, [&mvkobjs, &pic, c] {
-		// VkBufferMemoryBarrier2 indirectBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-		// indirectBarrier.buffer = mvkobjs.globalIndirectBuffers[rview::core::currentFrame].buffer;
-		// indirectBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-		// indirectBarrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
-		// indirectBarrier.dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
-		// indirectBarrier.dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
-		// indirectBarrier.size = VK_WHOLE_SIZE;
-		// indirectBarrier.offset = 0;
+	rimg(rres::colour, pic.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+	rimg(rres::depth, mvkobjs.rddepthimage, VK_IMAGE_ASPECT_DEPTH_BIT);
+	rbuf(rres::draws, rview::core::g_indirectCommandBuffers[rview::core::currentFrame].buffer);
+	rbuf(rres::ndraws, rview::core::g_indirectCountBuffers.buffer);
+	rbuf(rres::insts, rview::core::globalInstanceBuffers[rview::core::currentFrame].buffer);
 
-		VkImageMemoryBarrier2 imageBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-		imageBarrier.image = pic.img;
-		imageBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-		imageBarrier.srcAccessMask = 0;
-		imageBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-		imageBarrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-		imageBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		imageBarrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-		imageBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+	const auto bscope = [&mvkobjs, &pic, c](VkAttachmentLoadOp load, bool z) {
+		VkViewport viewport{};
+		viewport.x = 0.0f;
+		viewport.y = static_cast<float>(pic.ext.height);
+		viewport.width = static_cast<float>(pic.ext.width);
+		viewport.height = -static_cast<float>(pic.ext.height);
+		viewport.minDepth = 0.0f;
+		viewport.maxDepth = 1.0f;
 
-		VkImageMemoryBarrier2 depthBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-		depthBarrier.image = mvkobjs.rddepthimage;
-		depthBarrier.srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-		depthBarrier.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-		depthBarrier.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-		depthBarrier.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-		depthBarrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		depthBarrier.newLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-		depthBarrier.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+		VkRect2D scissor{};
+		scissor.offset = {0, 0};
+		scissor.extent = pic.ext;
 
-		VkBufferMemoryBarrier2 bufferBarriers[] = {}; // just idling
-		VkImageMemoryBarrier2 imageBarriers[] = {imageBarrier, depthBarrier};
+		VkRenderingAttachmentInfo color_attach{};
+		color_attach.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+		color_attach.imageView = pic.view;
+		color_attach.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+		color_attach.loadOp = load;
+		color_attach.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+		color_attach.clearValue = {{{0.0f, 0.0f, 0.0f, 0.0f}}};
 
-		VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-		dep.bufferMemoryBarrierCount = 0;
-		dep.pBufferMemoryBarriers = bufferBarriers;
-		dep.imageMemoryBarrierCount = 2;
-		dep.pImageMemoryBarriers = imageBarriers;
+		VkRenderingAttachmentInfo depth_attach{};
+		depth_attach.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+		depth_attach.imageView = mvkobjs.rddepthimageview;
+		depth_attach.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+		depth_attach.loadOp = load;
+		depth_attach.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+		depth_attach.clearValue = {.depthStencil = {1.0f, 0}};
 
-		vkCmdPipelineBarrier2(c, &dep);
-	});
+		VkRenderingInfo render_info{};
+		render_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+		render_info.renderArea = scissor;
+		render_info.layerCount = 1;
+		render_info.colorAttachmentCount = 1;
+		render_info.pColorAttachments = &color_attach;
+		render_info.pDepthAttachment = z ? &depth_attach : nullptr;
 
-	currentgraph.add_pass(mpass::cull, [c, countOffset, ninst] {
+		vkCmdBeginRendering(c, &render_info);
+		vkCmdSetViewport(c, 0, 1, &viewport);
+		vkCmdSetScissor(c, 0, 1, &scissor);
+	};
+
+	currentgraph.add_pass(mpass::cull,
+						  {{rres::ndraws, ruse::cwrite}, {rres::draws, ruse::cwrite}, {rres::insts, ruse::cwrite}},
+						  [c, countOffset, ninst] {
 		vkCmdFillBuffer(c, rview::core::g_indirectCountBuffers.buffer, countOffset, sizeof(uint32_t), 0);
 
 		VkBufferMemoryBarrier2 fillBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
@@ -2187,86 +2226,16 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 						   &pc);
 
 		vkCmdDispatch(c, (ninst + 63) / 64, 1, 1);
-
-		VkBufferMemoryBarrier2 computeBarriers[3] = {};
-		computeBarriers[0].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
-		computeBarriers[0].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-		computeBarriers[0].srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
-		computeBarriers[0].dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
-		computeBarriers[0].dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
-		computeBarriers[0].buffer = rview::core::g_indirectCommandBuffers[rview::core::currentFrame].buffer;
-		computeBarriers[0].size = VK_WHOLE_SIZE;
-
-		computeBarriers[1].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
-		computeBarriers[1].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-		computeBarriers[1].srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
-		computeBarriers[1].dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
-		computeBarriers[1].dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
-		computeBarriers[1].buffer = rview::core::g_indirectCountBuffers.buffer;
-		computeBarriers[1].size = sizeof(uint32_t);
-
-		computeBarriers[2].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
-		computeBarriers[2].srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-		computeBarriers[2].srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
-		computeBarriers[2].dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
-		computeBarriers[2].dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
-		computeBarriers[2].buffer = rview::core::globalInstanceBuffers[rview::core::currentFrame].buffer;
-		computeBarriers[2].size = VK_WHOLE_SIZE;
-
-		VkDependencyInfo computeDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-		computeDep.bufferMemoryBarrierCount = 3;
-		computeDep.pBufferMemoryBarriers = computeBarriers;
-		vkCmdPipelineBarrier2(c, &computeDep);
 	});
 
-	currentgraph.add_pass(mpass::main, [&mvkobjs, &pic, c, countOffset] {
-		VkViewport viewport{};
-		viewport.x = 0.0f;
-		viewport.y = static_cast<float>(pic.ext.height);
-		viewport.width = static_cast<float>(pic.ext.width);
-		viewport.height = -static_cast<float>(pic.ext.height);
-		viewport.minDepth = 0.0f;
-		viewport.maxDepth = 1.0f;
-
-		VkRect2D scissor{};
-		scissor.offset = {0, 0};
-		scissor.extent = pic.ext;
-
-
-		VkRenderingAttachmentInfo color_attach{};
-		color_attach.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-		color_attach.imageView = pic.view;
-		color_attach.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-		color_attach.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-		color_attach.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-		color_attach.clearValue = {{{0.0f, 0.0f, 0.0f, 0.0f}}};
-		VkRenderingAttachmentInfo depth_attach{};
-		depth_attach.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-		depth_attach.imageView = mvkobjs.rddepthimageview;
-		depth_attach.imageLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
-		depth_attach.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-		depth_attach.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-		depth_attach.clearValue = {.depthStencil = {1.0f, 0}};
-
-		VkRenderingInfo render_info{};
-		render_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-		render_info.renderArea = scissor;
-		render_info.layerCount = 1;
-		render_info.colorAttachmentCount = 1;
-		render_info.pColorAttachments = &color_attach;
-		render_info.pDepthAttachment = &depth_attach;
-
-
-
-
-		vkCmdBeginRendering(c, &render_info);
-
-
-
-		vkCmdSetViewport(c, 0, 1, &viewport);
-		vkCmdSetScissor(c, 0, 1, &scissor);
-
-
+	currentgraph.add_pass(mpass::main,
+						  {{rres::colour, ruse::target},
+						   {rres::depth, ruse::ztest},
+						   {rres::draws, ruse::indirect},
+						   {rres::ndraws, ruse::indirect},
+						   {rres::insts, ruse::vread}},
+						  [&bscope, c, countOffset] {
+		bscope(VK_ATTACHMENT_LOAD_OP_CLEAR, true);
 
 		vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, playout::skinnedpline);
 		vkCmdBindDescriptorSets(
@@ -2289,20 +2258,52 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 							   MAXDRAWS,
 							   sizeof(VkDrawIndirectCommand));
 
-		if constexpr (W) {
+		vkCmdEndRendering(c);
+	});
+
+	const VkPipeline viewp = sw.view == pview::off ? VK_NULL_HANDLE : pline::pget(mvkobjs, playout::viewpline, playout::mkview);
+
+	if (viewp != VK_NULL_HANDLE) {
+		currentgraph.add_pass(mpass::view,
+							  {{rres::colour, ruse::target}, {rres::depth, ruse::pread}},
+							  [&bscope, c, viewp, mode = std::to_underlying(sw.view)] {
+			bscope(VK_ATTACHMENT_LOAD_OP_LOAD, false);
+
+			vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, viewp);
+			vkCmdBindDescriptorSets(
+				c, VK_PIPELINE_BIND_POINT_GRAPHICS, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
+
+			vkpushconstants pc_view{};
+			pc_view.frameIndex = rview::core::currentFrame;
+			pc_view.mode = mode;
+			vkCmdPushConstants(c,
+							   rview::core::globalPipelineLayout,
+							   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
+							   0,
+							   sizeof(vkpushconstants),
+							   &pc_view);
+
+			vkCmdDraw(c, 3, 1, 0, 0);
+			vkCmdEndRendering(c);
+		});
+	}
+
+	if constexpr (W) {
+		currentgraph.add_pass(mpass::ui, {{rres::colour, ruse::target}, {rres::depth, ruse::ztest}}, [&mvkobjs, &bscope, c] {
+			bscope(VK_ATTACHMENT_LOAD_OP_LOAD, true);
+
 			gm.stage(mstage::ui);
 			// TODO MOVE to separate async pipeline >:( i probably wont ever but eh.. the thought that counts ig
 			ui::beginframe();
 			client::ui(mvkobjs, c);
 			ui::render(mvkobjs, c);
 			gm.stage(mstage::graph);
-		}
 
-		vkCmdEndRendering(c);
-	});
+			vkCmdEndRendering(c);
+		});
+	}
 
-
-	currentgraph.add_pass(mpass::last, [&, c] {
+	currentgraph.add_pass(mpass::last, {}, [&, c] {
 		VkImageMemoryBarrier2 barrier{};
 		barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
 		barrier.image = pic.img;
@@ -2310,7 +2311,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
 		barrier.dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
 		barrier.dstAccessMask = 0;
-		barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+		barrier.oldLayout = VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
 		barrier.newLayout = pic.last;
 		barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 		barrier.subresourceRange.baseMipLevel = 0;
@@ -2332,7 +2333,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	});
 
 	gm.stage(mstage::graph);
-	currentgraph.execute([c](mpass id, auto&& run) {
+	currentgraph.execute(c, [c](mpass id, auto&& run) {
 		{
 			TracyVkZoneTransient(rdebug::tracyCTX, gpuzone, c, mpassname[std::to_underlying(id)], rdebug::has_tracy);
 			run();

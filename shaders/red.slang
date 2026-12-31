@@ -1,43 +1,9 @@
-#include "shared.h"
+#include "binds.slang"
 
 static const float PI = 3.14159265359;
 static const float MIN_ROUGHNESS = 0.04;
 
 
-
-//complete mess idfk
-
-[[vk::binding(0, 0)]]
-Sampler2D tex[];
-[[vk::binding(1, 0)]]
-ConstantBuffer<cams> cammats[];
-[[vk::binding(2, 0)]]
-StructuredBuffer<DualQuatScale> globalJoints[];
-[[vk::binding(3, 0)]]
-Sampler2D envMap;
-[[vk::binding(4, 0)]]
-StructuredBuffer<MaterialData> materials;
-[[vk::binding(5, 0)]]
-ByteAddressBuffer vertexBuffers[];
-[[vk::binding(7, 0)]]
-RWStructuredBuffer<GPUInstanceData> instanceData[];
-[[vk::binding(8, 0)]]
-RWStructuredBuffer<VkDrawIndexedIndirectCommand> indirectIDXCommands[];
-
-[[vk::binding(13, 0)]]
-StructuredBuffer<PrimitiveMetadata> primitiveRegistry;
-[[vk::binding(14, 0)]]
-StructuredBuffer<ModelMetadata> modelRegistry;
-[[vk::binding(15, 0)]]
-RWStructuredBuffer<VkDrawIndirectCommand> indirectCommands[];
-[[vk::binding(16, 0)]]
-RWStructuredBuffer<uint> indirectDrawCount;
-[[vk::binding(18, 0)]]
-StructuredBuffer<float> morphWeights[];
-[[vk::binding(19, 0)]]
-StructuredBuffer<DualQuatScale> staticAnimBuffers[];
-[[vk::binding(20, 0)]]
-StructuredBuffer<GPUEntityState> entityStates[];
 
 struct PXin {
   float4 sv_pos : SV_Position;
@@ -51,8 +17,6 @@ struct PXin {
   nointerpolation uint tint;
 };
 
-[vk_push_constant]
-ConstantBuffer<vkpushconstants> pc;
 
 
 struct PBRInfo {
@@ -70,12 +34,6 @@ struct PBRInfo {
   float3 specularColor;
 };
 
-struct VkDrawIndirectCommand {
-  uint vertexCount;
-  uint instanceCount;
-  uint firstVertex;
-  uint firstInstance;
-};
 
 
 float4x4 buildTransform(float3 pos, float4 q, float3 s) {
@@ -263,13 +221,6 @@ float3 ACESFilm(float3 x) {
 float3 LinearToSRGB(float3 color) { return pow(color, 1.0 / 2.2); }
 
 // [[EXPERIMENTAL]]
-struct VkDrawIndexedIndirectCommand {
-  uint indexCount;
-  uint instanceCount;
-  uint firstIndex;
-  int vertexOffset;
-  uint firstInstance;
-};
 
 [shader("vertex")]
 PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {

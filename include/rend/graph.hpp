@@ -4,8 +4,139 @@
 #include <memory>
 #include <type_traits>
 #include <new>
+#include <array>
+#include <initializer_list>
+#include <inplace_vector>
+#include <iterator>
+#include <utility>
+#include <vulkan/vulkan.h>
 #include <dbg/metrics.hpp>
 #include <tracy/Tracy.hpp>
+
+enum struct rres : uint8_t { colour, depth, draws, ndraws, insts, count };
+enum struct ruse : uint8_t { cread, cwrite, vread, pread, indirect, target, ztest, count };
+
+struct rhow {
+	VkPipelineStageFlags2 stage;
+	VkAccessFlags2 access;
+	VkImageLayout layout;
+	bool write;
+};
+
+inline constexpr rhow rhows[] = {
+	{VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, false},
+	{VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_GENERAL, true},
+	{VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, false},
+	{VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL, false},
+	{VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT, VK_IMAGE_LAYOUT_UNDEFINED, false},
+	{VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+	 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+	 VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+	 true},
+	{VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+	 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+	 VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+	 true},
+};
+static_assert(std::size(rhows) == std::to_underlying(ruse::count));
+
+inline constexpr VkAccessFlags2 rwbits =
+	VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+struct rstate {
+	VkImage img = VK_NULL_HANDLE;
+	VkBuffer buf = VK_NULL_HANDLE;
+	VkImageAspectFlags aspect = 0;
+	VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+	VkPipelineStageFlags2 wstage = 0;
+	VkPipelineStageFlags2 rstage = 0;
+	VkAccessFlags2 waccess = 0;
+};
+
+inline std::array<rstate, std::to_underlying(rres::count)> g_res{};
+
+inline void rimg(rres r, VkImage img, VkImageAspectFlags aspect, VkPipelineStageFlags2 after = 0) noexcept {
+	rstate& s = g_res[std::to_underlying(r)];
+	s.img = img;
+	s.aspect = aspect;
+	s.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+	s.wstage |= after;
+}
+
+inline void rbuf(rres r, VkBuffer buf) noexcept {
+	g_res[std::to_underlying(r)] = rstate{.buf = buf};
+}
+
+struct rneed {
+	rres res;
+	ruse use;
+};
+
+inline void rplace(VkCommandBuffer c, const std::inplace_vector<rneed, 12>& needs) noexcept {
+	std::inplace_vector<VkImageMemoryBarrier2, 12> imgs;
+	std::inplace_vector<VkBufferMemoryBarrier2, 12> bufs;
+
+	for (const auto [res, use] : needs) {
+		const rhow& h = rhows[std::to_underlying(use)];
+		rstate& s = g_res[std::to_underlying(res)];
+
+		const bool pic = s.img != VK_NULL_HANDLE;
+		const bool moved = pic && s.layout != h.layout;
+		const VkPipelineStageFlags2 from = h.write || moved ? s.wstage | s.rstage : s.wstage;
+
+		if (moved || (from != 0 && (h.write || (s.rstage & h.stage) != h.stage))) {
+			if (pic)
+				imgs.unchecked_push_back(VkImageMemoryBarrier2{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+															   .pNext = nullptr,
+															   .srcStageMask = from,
+															   .srcAccessMask = s.waccess,
+															   .dstStageMask = h.stage,
+															   .dstAccessMask = h.access,
+															   .oldLayout = s.layout,
+															   .newLayout = h.layout,
+															   .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+															   .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+															   .image = s.img,
+															   .subresourceRange = {s.aspect, 0, 1, 0, 1}});
+			else
+				bufs.unchecked_push_back(VkBufferMemoryBarrier2{.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+																.pNext = nullptr,
+																.srcStageMask = from,
+																.srcAccessMask = s.waccess,
+																.dstStageMask = h.stage,
+																.dstAccessMask = h.access,
+																.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+																.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+																.buffer = s.buf,
+																.offset = 0,
+																.size = VK_WHOLE_SIZE});
+		}
+
+		if (h.write) {
+			s.wstage = h.stage;
+			s.waccess = h.access & rwbits;
+			s.rstage = 0;
+		} else if (moved) {
+			s.wstage |= h.stage;
+			s.rstage = h.stage;
+		} else {
+			s.rstage |= h.stage;
+		}
+
+		if (pic)
+			s.layout = h.layout;
+	}
+
+	if (imgs.empty() && bufs.empty())
+		return;
+
+	VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+	dep.bufferMemoryBarrierCount = static_cast<uint32_t>(bufs.size());
+	dep.pBufferMemoryBarriers = bufs.data();
+	dep.imageMemoryBarrierCount = static_cast<uint32_t>(imgs.size());
+	dep.pImageMemoryBarriers = imgs.data();
+	vkCmdPipelineBarrier2(c, &dep);
+}
 
 class alignas(64) RenderGraph {
   public:
@@ -31,7 +162,7 @@ class alignas(64) RenderGraph {
 	RenderGraph(const RenderGraph&) = delete;
 	RenderGraph& operator=(const RenderGraph&) = delete;
 
-	template <typename F> void add_pass(mpass id, F&& f) {
+	template <typename F> void add_pass(mpass id, std::initializer_list<rneed> needs, F&& f) {
 		using DecayedF = std::decay_t<F>;
 
 		void* ptr = buffer + offset;
@@ -49,6 +180,7 @@ class alignas(64) RenderGraph {
 		PassRecord& record = passes[pass_count++];
 		record.payload = aligned_ptr;
 		record.id = id;
+		record.needs = needs;
 
 		record.execute = [](void* data) { (*static_cast<DecayedF*>(data))(); };
 
@@ -59,11 +191,14 @@ class alignas(64) RenderGraph {
 		}
 	}
 
-	template <typename F> void execute(F&& wrap) {
+	template <typename F> void execute(VkCommandBuffer c, F&& wrap) {
 
 		for (uint32_t i = 0; i < pass_count; ++i) {
 			// ZoneScopedN("pass");
-			wrap(passes[i].id, [&r = passes[i]] { r.execute(r.payload); });
+			wrap(passes[i].id, [c, &r = passes[i]] {
+				rplace(c, r.needs);
+				r.execute(r.payload);
+			});
 		}
 	}
 
@@ -84,6 +219,7 @@ class alignas(64) RenderGraph {
 		void (*destroy)(void*);
 		void* payload;
 		mpass id;
+		std::inplace_vector<rneed, 12> needs;
 	};
 
 	char* buffer{nullptr};

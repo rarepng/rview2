@@ -1,6 +1,11 @@
 #pragma once
 #include <core/rvk.hpp>
+#include <SDL3/SDL_log.h>
+#include <array>
+#include <atomic>
+#include <inplace_vector>
 #include <string>
+#include <string_view>
 #include <vulkan/vulkan.h>
 #include <vector>
 #include <vkshader.hpp>
@@ -8,25 +13,38 @@
 #include <glm/glm.hpp>
 
 namespace pline {
-	inline bool init(rdev& mvkobjs,
-					 VkPipelineLayout& playout,
-					 VkPipeline& pipeline,
-					 VkPrimitiveTopology topology,
-					 std::vector<std::string_view> sfiles,
-					 VkFormat cformat,
-					 VkFormat dformat) {
-		if (sfiles.size() < 2)
+	struct pinfo {
+		std::string_view vx;
+		std::string_view px;
+		std::inplace_vector<VkFormat, 2> colours{};
+		VkFormat depth = VK_FORMAT_UNDEFINED;
+		bool blend = false;
+		VkCullModeFlags cull = VK_CULL_MODE_BACK_BIT;
+	};
+
+	struct lpline {
+		std::atomic<VkPipeline> pipe{VK_NULL_HANDLE};
+		std::atomic<bool> asked{false};
+	};
+
+	using pmake = bool (*)(rvkbucket&, VkPipeline&) noexcept;
+
+	inline bool init(rdev& objs, VkPipelineLayout layout, VkPipeline& pipeline, const pinfo& p) {
+		const VkDevice dev = objs.vkdevice.device;
+		const std::array<VkShaderModule, 2> shaders{vkshader::loadshader(dev, p.vx), vkshader::loadshader(dev, p.px)};
+
+		const auto drop = [&] {
+			for (const auto& s : shaders)
+				vkDestroyShaderModule(dev, s, nullptr);
+		};
+
+		if (shaders[0] == VK_NULL_HANDLE || shaders[1] == VK_NULL_HANDLE) {
+			drop();
 			return false;
+		}
 
-		std::vector<VkShaderModule> shaders;
-		std::vector<VkPipelineShaderStageCreateInfo> shaderStageInfo;
-		shaders.reserve(sfiles.size());
-		shaders.resize(sfiles.size());
-		shaderStageInfo.reserve(sfiles.size());
-		shaderStageInfo.resize(sfiles.size());
-
-		for (size_t i{0}; i < sfiles.size(); i++) {
-			shaders[i] = vkshader::loadshader(mvkobjs.vkdevice.device, sfiles[i]);
+		std::array<VkPipelineShaderStageCreateInfo, 2> shaderStageInfo{};
+		for (size_t i{0}; i < shaders.size(); i++) {
 			shaderStageInfo[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 			shaderStageInfo[i].module = shaders[i];
 			shaderStageInfo[i].pName = "main";
@@ -42,7 +60,7 @@ namespace pline {
 		vertexInputInfo.pVertexAttributeDescriptions = nullptr;
 
 		VkPipelineInputAssemblyStateCreateInfo inputAssemblyInfo{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-		inputAssemblyInfo.topology = topology;
+		inputAssemblyInfo.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 		inputAssemblyInfo.primitiveRestartEnable = VK_FALSE;
 
 		VkPipelineViewportStateCreateInfo viewportStateInfo{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
@@ -54,7 +72,7 @@ namespace pline {
 		rasterizerInfo.rasterizerDiscardEnable = VK_FALSE;
 		rasterizerInfo.polygonMode = VK_POLYGON_MODE_FILL;
 		rasterizerInfo.lineWidth = 1.0f;
-		rasterizerInfo.cullMode = VK_CULL_MODE_BACK_BIT;
+		rasterizerInfo.cullMode = p.cull;
 		rasterizerInfo.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
 		rasterizerInfo.depthBiasEnable = VK_FALSE;
 
@@ -64,7 +82,7 @@ namespace pline {
 		VkPipelineColorBlendAttachmentState colorBlendAttachment{};
 		colorBlendAttachment.colorWriteMask =
 			VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-		colorBlendAttachment.blendEnable = VK_TRUE;
+		colorBlendAttachment.blendEnable = VK_FALSE;
 		colorBlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
 		colorBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 		colorBlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
@@ -72,26 +90,31 @@ namespace pline {
 		colorBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
 		colorBlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
 
+		std::array<VkPipelineColorBlendAttachmentState, 2> blends{colorBlendAttachment, colorBlendAttachment};
+		blends[0].blendEnable = p.blend ? VK_TRUE : VK_FALSE;
+
 		VkPipelineColorBlendStateCreateInfo colorBlendingInfo{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-		colorBlendingInfo.attachmentCount = 1;
-		colorBlendingInfo.pAttachments = &colorBlendAttachment;
+		colorBlendingInfo.attachmentCount = static_cast<uint32_t>(p.colours.size());
+		colorBlendingInfo.pAttachments = blends.data();
+
+		const VkBool32 ztest = p.depth != VK_FORMAT_UNDEFINED ? VK_TRUE : VK_FALSE;
 
 		VkPipelineDepthStencilStateCreateInfo depthStencilInfo{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-		depthStencilInfo.depthTestEnable = VK_TRUE;
-		depthStencilInfo.depthWriteEnable = VK_TRUE;
+		depthStencilInfo.depthTestEnable = ztest;
+		depthStencilInfo.depthWriteEnable = ztest;
 		depthStencilInfo.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 		depthStencilInfo.minDepthBounds = 0.0f;
 		depthStencilInfo.maxDepthBounds = 1.0f;
 
-		std::vector<VkDynamicState> dynStates = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_LINE_WIDTH};
+		constexpr std::array dynStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_LINE_WIDTH};
 		VkPipelineDynamicStateCreateInfo dynStatesInfo{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
 		dynStatesInfo.dynamicStateCount = static_cast<uint32_t>(dynStates.size());
 		dynStatesInfo.pDynamicStates = dynStates.data();
 
 		VkPipelineRenderingCreateInfo plinerenderinginfo{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-		plinerenderinginfo.colorAttachmentCount = 1;
-		plinerenderinginfo.pColorAttachmentFormats = &cformat;
-		plinerenderinginfo.depthAttachmentFormat = dformat;
+		plinerenderinginfo.colorAttachmentCount = static_cast<uint32_t>(p.colours.size());
+		plinerenderinginfo.pColorAttachmentFormats = p.colours.data();
+		plinerenderinginfo.depthAttachmentFormat = p.depth;
 
 		VkGraphicsPipelineCreateInfo pipelineCreateInfo{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
 		pipelineCreateInfo.pNext = &plinerenderinginfo;
@@ -105,60 +128,57 @@ namespace pline {
 		pipelineCreateInfo.pColorBlendState = &colorBlendingInfo;
 		pipelineCreateInfo.pDepthStencilState = &depthStencilInfo;
 		pipelineCreateInfo.pDynamicState = &dynStatesInfo;
-		pipelineCreateInfo.layout = playout;
+		pipelineCreateInfo.layout = layout;
 
-		if (vkCreateGraphicsPipelines(mvkobjs.vkdevice.device, VK_NULL_HANDLE, 1, &pipelineCreateInfo, nullptr, &pipeline) != VK_SUCCESS) {
-			vkDestroyPipelineLayout(mvkobjs.vkdevice.device, playout, nullptr);
-			return false;
-		}
-
-		for (const auto& s : shaders) {
-			vkDestroyShaderModule(mvkobjs.vkdevice.device, s, nullptr);
-		}
-
-		return true;
+		const bool ok = vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pipelineCreateInfo, nullptr, &pipeline) == VK_SUCCESS;
+		drop();
+		return ok;
 	}
-	inline bool initcompute(rdev& mvkobjs, VkPipelineLayout& playout, VkPipeline& pipeline, std::vector<std::string_view> sfiles) {
-		if (sfiles.size() < 1)
+	inline bool initcompute(rdev& objs, VkPipelineLayout layout, VkPipeline& pipeline, std::string_view file) {
+		const VkDevice dev = objs.vkdevice.device;
+		const VkShaderModule shader = vkshader::loadshader(dev, file);
+
+		if (shader == VK_NULL_HANDLE)
 			return false;
 
-		std::vector<VkShaderModule> shaders;
-		std::vector<VkPipelineShaderStageCreateInfo> shaderStageInfo;
-		std::vector<VkComputePipelineCreateInfo> computePipelineCreateInfo;
-		shaders.reserve(sfiles.size());
-		shaders.resize(sfiles.size());
-		shaderStageInfo.reserve(sfiles.size());
-		shaderStageInfo.resize(sfiles.size());
-		computePipelineCreateInfo.reserve(sfiles.size());
-		computePipelineCreateInfo.resize(sfiles.size());
+		VkComputePipelineCreateInfo pipelineCreateInfo{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+		pipelineCreateInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+		pipelineCreateInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+		pipelineCreateInfo.stage.module = shader;
+		pipelineCreateInfo.stage.pName = "main";
+		pipelineCreateInfo.layout = layout;
 
-		for (size_t i{0}; i < sfiles.size(); i++) {
-			shaders[i] = vkshader::loadshader(mvkobjs.vkdevice.device, sfiles[i]);
+		const bool ok = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &pipelineCreateInfo, nullptr, &pipeline) == VK_SUCCESS;
+		vkDestroyShaderModule(dev, shader, nullptr);
+		return ok;
+	}
 
-			shaderStageInfo[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-			shaderStageInfo[i].module = shaders[i];
-			shaderStageInfo[i].pName = "main";
-			shaderStageInfo[i].stage = VK_SHADER_STAGE_COMPUTE_BIT;
+	inline VkPipeline pget(rvkbucket& objs, lpline& l, pmake make) noexcept {
+		const VkPipeline p = l.pipe.load(std::memory_order_acquire);
 
-			computePipelineCreateInfo[i].sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-			computePipelineCreateInfo[i].layout = playout;
-			computePipelineCreateInfo[i].stage = shaderStageInfo[0];
-		}
+		if (p != VK_NULL_HANDLE || l.asked.load(std::memory_order_relaxed) || !gjobs.isrun() ||
+			l.asked.exchange(true, std::memory_order_relaxed))
+			return p;
 
-		if (vkCreateComputePipelines(
-				mvkobjs.vkdevice.device, VK_NULL_HANDLE, shaderStageInfo.size(), computePipelineCreateInfo.data(), nullptr, &pipeline) !=
-			VK_SUCCESS) {
-			return false;
-		}
+		gjobs.enqueue(
+			[o = &objs, lp = &l, make]() noexcept {
+				VkPipeline made = VK_NULL_HANDLE;
 
-		for (size_t i{0}; i < shaders.size(); i++)
-			vkDestroyShaderModule(mvkobjs.vkdevice.device, shaders[i], nullptr);
+				if (make(*o, made))
+					lp->pipe.store(made, std::memory_order_release);
+				else
+					SDL_Log("pline: a switched pipeline could not be made, its pass stays off");
+			},
+			jprio::low);
 
-		return true;
+		return VK_NULL_HANDLE;
 	}
 
 	inline void cleanup(rdev& mvkobjs, VkPipeline& pipeline) {
 		vkDestroyPipeline(mvkobjs.vkdevice.device, pipeline, nullptr);
+	}
+	inline void cleanup(rdev& mvkobjs, lpline& l) {
+		vkDestroyPipeline(mvkobjs.vkdevice.device, l.pipe.exchange(VK_NULL_HANDLE, std::memory_order_acq_rel), nullptr);
 	}
 
 };

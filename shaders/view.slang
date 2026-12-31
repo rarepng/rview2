@@ -1,0 +1,20 @@
+#include "binds.slang"
+
+[shader("vertex")]
+float4 fxmain(uint id : SV_VertexID) : SV_Position {
+	const float2 uv = float2((id << 1) & 2, id & 2);
+	return float4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+[shader("fragment")]
+float4 dvmain(float4 pos : SV_Position) : SV_Target {
+	float grey = 0.0;
+
+	if (pc.mode == VIEWDEPTH) {
+		const float z = tex[TEXDEPTH].Load(int3(int2(pos.xy), 0)).r;
+		const float d = length(relpos(pos.xy, z));
+		grey = 1.0 - saturate(log2(1.0 + d) / 13.0);
+	}
+
+	return float4(grey, grey, grey, 1.0);
+}

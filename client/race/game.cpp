@@ -25,6 +25,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <rend/switches.hpp>
 
 namespace {
 
@@ -535,6 +536,8 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 	const uint64_t ms = tmillis(uint64_t{s.rtick} + s.pen);
 
 	ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
+	
+	swui();
 
 	if (ImGui::Begin("race", nullptr, flags)) {
 		ImGui::Text("%.0f km/h", static_cast<double>(3.6f * std::sqrt(vx * vx + vy * vy + vz * vz)));
