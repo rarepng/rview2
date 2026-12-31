@@ -183,6 +183,8 @@ namespace model_manager {
 
 		staging.materials.reserve(asset.materials.size());
 
+		uint32_t acounts[ALPHABLEND + 1]{};
+
 		for (const auto& mat : asset.materials) {
 			StagingMaterial sm{};
 			sm.data.envMapMaxLod = rview::core::hdrmiplod - 1;
@@ -203,6 +205,14 @@ namespace model_manager {
 
 			sm.data.occlusionIdx = 1;
 			sm.data.occlusionStrength = 1.0f;
+
+			switch (mat.alphaMode) {
+				case fastgltf::AlphaMode::Opaque: sm.data.alphaMode = ALPHASOLID; break;
+				case fastgltf::AlphaMode::Mask: sm.data.alphaMode = ALPHACUT; break;
+				case fastgltf::AlphaMode::Blend: sm.data.alphaMode = ALPHABLEND; break;
+			}
+			sm.data.alphaCutoff = mat.alphaCutoff;
+			++acounts[sm.data.alphaMode];
 
 			if (mat.pbrData.baseColorTexture.has_value()) {
 				sm.localAlbedoImgIdx = asset.textures[mat.pbrData.baseColorTexture.value().textureIndex].imageIndex.value();
@@ -229,6 +239,12 @@ namespace model_manager {
 
 			staging.materials.push_back(sm);
 		}
+
+		SDL_Log("[rview2] %s: %zu materials, %u cut out, %u see-through",
+				std::filesystem::path(filepath).string().c_str(),
+				asset.materials.size(),
+				acounts[ALPHACUT],
+				acounts[ALPHABLEND]);
 
 		std::string jsonChunk = get_glb_json_chunk(filepath);
 

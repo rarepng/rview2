@@ -1,3 +1,5 @@
+#include "shared.h"
+
 static const float PI = 3.14159265359;
 static const float MIN_ROUGHNESS = 0.04;
 
@@ -37,17 +39,6 @@ StructuredBuffer<DualQuatScale> staticAnimBuffers[];
 [[vk::binding(20, 0)]]
 StructuredBuffer<GPUEntityState> entityStates[];
 
-struct GPUEntityState {
-  float3 position;
-  uint tint; // dbg
-  float4 rotation;
-  float4 scale;
-  uint modelID;
-  uint jointOffset;
-  uint isSkinned;
-  uint morphWeightOffset;
-};
-
 struct PXin {
   float4 sv_pos : SV_Position;
   float3 worldPos;
@@ -60,66 +51,8 @@ struct PXin {
   nointerpolation uint tint;
 };
 
-struct DualQuatScale {
-  float4 real;
-  float4 dual;
-  float4 scale;
-};
-
-struct MaterialData {
-  uint albedoIdx;
-  uint normalIdx;
-  uint ormIdx;
-  uint emissiveIdx;
-  uint transmissionIdx;
-  uint sheenIdx;
-  uint clearcoatIdx;
-  uint thicknessIdx;
-  float4 baseColorFactor;
-  float3 emissiveFactor;
-  float normalScale;
-  float roughnessFactor;
-  float metallicFactor;
-  float transmissionFactor;
-  float ior;
-  float3 sheenColorFactor;
-  float sheenRoughnessFactor;
-  float clearcoatFactor;
-  float clearcoatRoughnessFactor;
-  float thicknessFactor;
-  float envMapMaxLod;
-  uint occlusionIdx;
-  float occlusionStrength;
-  uint _pad0;
-  uint _pad1;
-};
-
-
-struct consts {
-  int stride;
-  float t;
-  uint32_t materialID;
-  uint32_t modelID;
-  uint32_t frameIndex;
-  uint32_t posIdx;
-  uint32_t normIdx;
-  uint32_t uvIdx;
-  uint32_t jointIdx;
-  uint32_t weightIdx;
-  // coloridx x_x
-  uint32_t jointFmt;
-  uint32_t weightFmt;
-};
-
-struct cams {
-  float4x4 view;
-  float4x4 projection;
-  float3 camPos;
-  float _pad;
-};
-
 [vk_push_constant]
-ConstantBuffer<consts> pc;
+ConstantBuffer<vkpushconstants> pc;
 
 
 struct PBRInfo {
@@ -135,48 +68,6 @@ struct PBRInfo {
   float alphaRoughness;
   float3 diffuseColor;
   float3 specularColor;
-};
-struct PrimitiveMetadata {
-  uint indexCount;
-  uint indexByteOffset;
-  uint indexType;
-  uint posIdx;
-  uint normIdx;
-  uint tanIdx;
-  uint uvIdx;
-  uint jointIdx;
-  uint weightIdx;
-  uint materialID;
-  uint jointFmt;
-  uint weightFmt;
-  uint targetCount;
-  uint morphDeltaIdx;
-  uint morphFormat;
-  uint vertexCount;
-  float aabbMinX;
-  float aabbMinY;
-  float aabbMinZ;
-  float aabbMaxX;
-  float aabbMaxY;
-  float aabbMaxZ;
-  uint morphBase;
-  uint idxIdx;
-  uint morIdx;
-  float3 GetMin() { return float3(aabbMinX, aabbMinY, aabbMinZ); }
-  float3 GetMax() { return float3(aabbMaxX, aabbMaxY, aabbMaxZ); }
-};
-
-struct ModelMetadata {
-  uint firstPrimitiveIndex;
-  uint primitiveCount;
-  float aabbMinX;
-  float aabbMinY;
-  float aabbMinZ;
-  float aabbMaxX;
-  float aabbMaxY;
-  float aabbMaxZ;
-  float3 GetMin() { return float3(aabbMinX, aabbMinY, aabbMinZ); }
-  float3 GetMax() { return float3(aabbMaxX, aabbMaxY, aabbMaxZ); }
 };
 
 struct VkDrawIndirectCommand {
@@ -370,17 +261,6 @@ float3 ACESFilm(float3 x) {
   return saturate((x * (a * x + b)) / (x * (c * x + d) + e));
 }
 float3 LinearToSRGB(float3 color) { return pow(color, 1.0 / 2.2); }
-struct GPUInstanceData {
-  float4x4 worldTransform;
-  float4x4 normalTransform;
-  uint modelID;
-  uint jointOffset;
-  uint isSkinned;
-  uint tint; // dbg counterpart counterpart
-  uint firstIndex;
-  int vertexOffset;
-  uint morphWeightOffset;
-};
 
 // [[EXPERIMENTAL]]
 struct VkDrawIndexedIndirectCommand {
@@ -471,36 +351,36 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
   float3 inPos = vertexBuffers[prim.posIdx].Load<float3>(vertexIndex * 12);
 
   float3 inNormal = float3(0, 1, 0);
-  if (prim.normIdx < 0xFFFFFFFF) {
-    inNormal = vertexBuffers[prim.normIdx].Load<float3>(vertexIndex * 12);
+  if (prim.norIdx < 0xFFFFFFFF) {
+    inNormal = vertexBuffers[prim.norIdx].Load<float3>(vertexIndex * 12);
   }
 
   float2 inUv = float2(0, 0);
-  if (prim.uvIdx < 0xFFFFFFFF) {
-    inUv = vertexBuffers[prim.uvIdx].Load<float2>(vertexIndex * 8);
+  if (prim.texIdx < 0xFFFFFFFF) {
+    inUv = vertexBuffers[prim.texIdx].Load<float2>(vertexIndex * 8);
   }
 
   uint4 inJoint = uint4(0);
   float4 inWeight = float4(0.0);
 
-  if (prim.jointIdx != 0xFFFFFFFF) {
+  if (prim.joiIdx != 0xFFFFFFFF) {
     if (prim.jointFmt == 1) {
-      uint2 words = vertexBuffers[prim.jointIdx].Load2(vertexIndex * 8);
+      uint2 words = vertexBuffers[prim.joiIdx].Load2(vertexIndex * 8);
       inJoint = uint4(bit_cast<uint16_t4>(words));
     } else {
-      uint word = vertexBuffers[prim.jointIdx].Load(vertexIndex * 4);
+      uint word = vertexBuffers[prim.joiIdx].Load(vertexIndex * 4);
       inJoint = uint4(bit_cast<uint8_t4>(word));
     }
   }
 
-  if (prim.weightIdx != 0xFFFFFFFF) {
+  if (prim.weiIdx != 0xFFFFFFFF) {
     if (prim.weightFmt == 2) {
-      inWeight = vertexBuffers[prim.weightIdx].Load<float4>(vertexIndex * 16);
+      inWeight = vertexBuffers[prim.weiIdx].Load<float4>(vertexIndex * 16);
     } else if (prim.weightFmt == 1) {
-      uint2 words = vertexBuffers[prim.weightIdx].Load2(vertexIndex * 8);
+      uint2 words = vertexBuffers[prim.weiIdx].Load2(vertexIndex * 8);
       inWeight = float4(bit_cast<uint16_t4>(words)) / 65535.0;
     } else {
-      uint word = vertexBuffers[prim.weightIdx].Load(vertexIndex * 4);
+      uint word = vertexBuffers[prim.weiIdx].Load(vertexIndex * 4);
       inWeight = float4(bit_cast<uint8_t4>(word)) / 255.0;
     }
   }
@@ -857,10 +737,8 @@ void cxmain(uint3 threadID: SV_DispatchThreadID) {
   if (!IsVisible(model.GetMin(), model.GetMax(), mvp))
     return;
 
-  for (uint i = 0; i < model.primitiveCount; i++) {
-    if (i > 100)
-      break;
-
+  uint pcount = min(model.primitiveCount, MAXMODELPRIMS);
+  for (uint i = 0; i < pcount; i++) {
     uint globalPrimID = model.firstPrimitiveIndex + i;
     PrimitiveMetadata prim = primitiveRegistry[globalPrimID];
 
@@ -897,7 +775,7 @@ void cxmain(uint3 threadID: SV_DispatchThreadID) {
       baseIndex = WaveReadLaneFirst(baseIndex);
       uint cmdIndex = baseIndex + waveOffset;
 
-      if (cmdIndex < 90000) { // idk if i can do it better than this or at all
+      if (cmdIndex < MAXDRAWS) { // idk if i can do it better than this or at all
         uint packedID = (instanceID << 16) | (globalPrimID & 0xFFFF);
         VkDrawIndirectCommand cmd;
         cmd.vertexCount = prim.indexCount;

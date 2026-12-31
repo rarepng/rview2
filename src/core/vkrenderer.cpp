@@ -495,7 +495,7 @@ bool vkrenderer::initglobalmats(rdev& mvkobjs) {
 	}
 
 	rview::core::global_materials.mapped_data = allocResult.pMappedData;
-	model_manager::MaterialData* mats = static_cast<model_manager::MaterialData*>(allocResult.pMappedData);
+	MaterialData* mats = static_cast<MaterialData*>(allocResult.pMappedData);
 
 	for (uint32_t i = 0; i < rview::core::MAX_GLOBAL_MATERIALS; ++i) {
 		mats[i].albedoIdx = 0xFFFFFFFF;
@@ -515,6 +515,9 @@ bool vkrenderer::initglobalmats(rdev& mvkobjs) {
 
 		mats[i].occlusionIdx = 0xFFFFFFFF;
 		mats[i].occlusionStrength = 1.0f;
+
+		mats[i].alphaMode = ALPHASOLID;
+		mats[i].alphaCutoff = 0.5f;
 	}
 
 	for (uint32_t i = 0; i < rview::core::MAX_GLOBAL_MATERIALS; ++i) {
@@ -534,7 +537,7 @@ bool vkrenderer::initglobalmats(rdev& mvkobjs) {
 	return true;
 }
 bool vkrenderer::initglobalidrectUNINDEXED(rdev& mvkobjs) {
-	uint32_t maxDrawCommands = rview::core::platform::is_android ? 10000 : 100000;
+	uint32_t maxDrawCommands = MAXDRAWS;
 
 	for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; i++) {
 
@@ -2093,10 +2096,8 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	gm.stage(mstage::record);
 
 	{
-		std::byte* dst = static_cast<std::byte*>(rview::core::globalCameraUBO[rview::core::currentFrame].mapped_data);
-		std::memcpy(dst, persviewproj.data(), 2 * sizeof(glm::mat4));
-		glm::vec4 campos4(rview::core::camwpos, 0.0f);
-		std::memcpy(dst + (2 * sizeof(glm::mat4)), &campos4, sizeof(glm::vec4));
+		const cams cam{.view = persviewproj[0], .projection = persviewproj[1], .camPos = rview::core::camwpos, ._pad = 0.0f};
+		std::memcpy(rview::core::globalCameraUBO[rview::core::currentFrame].mapped_data, &cam, sizeof(cam));
 
 		vmaFlushAllocation(mvkobjs.alloc, rview::core::globalCameraUBO[rview::core::currentFrame].alloc, 0, VK_WHOLE_SIZE);
 	}
@@ -2285,7 +2286,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 							   0,
 							   rview::core::g_indirectCountBuffers.buffer,
 							   countOffset,
-							   100000,
+							   MAXDRAWS,
 							   sizeof(VkDrawIndirectCommand));
 
 		if constexpr (W) {

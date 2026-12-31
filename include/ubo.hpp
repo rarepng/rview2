@@ -4,7 +4,7 @@
 #include <vulkan/vulkan.h>
 namespace ubo {
 	inline bool init_global(rdev& mvkobjs) {
-		size_t cameraUBOSize = (2 * sizeof(glm::mat4)) + sizeof(glm::vec4);
+		constexpr size_t cameraUBOSize = sizeof(cams);
 
 		for (uint32_t i = 0; i < rview::core::MAX_FRAMES_IN_FLIGHT; ++i) {
 			rview::core::globalCameraUBO[i].size = cameraUBOSize;

@@ -761,7 +761,7 @@ function(add_shader)
 			"${SPV_OUTPUT}"
 			-depfile
 			"${SPV_OUTPUT}.d"
-		DEPENDS "${SHADER_SOURCE}"
+		DEPENDS "${SHADER_SOURCE}" shaders/shared.h
 		DEPFILE "${SPV_OUTPUT}.d"
 		VERBATIM
 		COMMAND_EXPAND_LISTS

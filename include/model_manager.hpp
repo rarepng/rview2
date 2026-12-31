@@ -643,33 +643,6 @@ namespace model_manager {
 
 	inline std::unordered_map<uint32_t, std::string> g_model_filepaths;
 
-	struct alignas(16) MaterialData {
-		uint32_t albedoIdx;
-		uint32_t normalIdx;
-		uint32_t ormIdx;
-		uint32_t emissiveIdx;
-		uint32_t transmissionIdx;
-		uint32_t sheenIdx;
-		uint32_t clearcoatIdx;
-		uint32_t thicknessIdx;
-		glm::vec4 baseColorFactor;
-		glm::vec3 emissiveFactor;
-		float normalScale;
-		float roughnessFactor;
-		float metallicFactor;
-		float transmissionFactor;
-		float ior;
-		glm::vec3 sheenColorFactor;
-		float sheenRoughnessFactor;
-		float clearcoatFactor;
-		float clearcoatRoughnessFactor;
-		float thicknessFactor;
-		float envMapMaxLod;
-		uint32_t occlusionIdx;
-		float occlusionStrength;
-		uint32_t _pad0;
-		uint32_t _pad1;
-	};
 
 	struct StagingTexture {
 		size_t imageIndex;

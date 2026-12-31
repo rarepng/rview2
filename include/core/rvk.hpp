@@ -22,6 +22,7 @@
 #include <map>
 #include <conf.hpp>
 #include <dbg/trace.hpp>
+#include "../../shaders/shared.h"
 // temp TODO [CRITICAL]
 // #include <dbg/demo.hpp>
 
@@ -131,39 +132,6 @@ struct StagingBelt {
 	}
 };
 
-struct alignas(16) MaterialData {
-	uint32_t albedoIdx;
-	uint32_t normalIdx;
-	uint32_t ormIdx;
-	uint32_t emissiveIdx;
-
-	uint32_t transmissionIdx;
-	uint32_t sheenIdx;
-	uint32_t clearcoatIdx;
-	uint32_t thicknessIdx;
-
-	glm::vec4 baseColorFactor;
-	glm::vec3 emissiveFactor;
-	float normalScale;
-
-	float roughnessFactor;
-	float metallicFactor;
-	float transmissionFactor;
-	float ior;
-
-	glm::vec3 sheenColorFactor;
-	float sheenRoughnessFactor;
-	float clearcoatFactor;
-	float clearcoatRoughnessFactor;
-
-	float thicknessFactor;
-	float envMapMaxLod;
-
-	uint32_t occlusionIdx;
-	float occlusionStrength;
-	uint32_t _pad0;
-	uint32_t _pad1;
-};
 
 struct texdata {
 	VkImage img = VK_NULL_HANDLE;
@@ -189,53 +157,11 @@ struct cam {
 	glm::vec3 wup{0.0f, 1.0f, 0.0f};
 };
 
-struct alignas(16) GPUInstanceData {
-	glm::mat4 worldTransform;
-	glm::mat4 normalTransform;
-	uint32_t modelID;
-	uint32_t jointOffset;
-	uint32_t isSkinned;
-	uint32_t tint; // dbg :P can replace whenever
-	uint32_t firstIndex;
-	int32_t vertexOffset;
-	uint32_t morphWeightOffset;
-};
-static_assert(sizeof(GPUInstanceData) == 160 && offsetof(GPUInstanceData, tint) == 140, "mirrored in red.slang, field for field");
-
-struct alignas(16) GPUEntityState {
-	glm::vec3 position;
-	uint32_t tint; // dbg counterpart ^^^^^^
-	glm::quat rotation;
-	glm::vec4 scale;
-	uint32_t modelID;
-	uint32_t jointOffset;
-	uint32_t isSkinned;
-	uint32_t morphWeightOffset;
-};
-static_assert(sizeof(GPUEntityState) == 64 && offsetof(GPUEntityState, tint) == 12 && offsetof(GPUEntityState, rotation) == 16,
-			  "mirrored in red.slang: std430 packs tint into position's fourth float");
-
 struct ssbodata {
 	size_t size{0};
 	VkBuffer buffer = VK_NULL_HANDLE;
 	VmaAllocation alloc = nullptr;
 	void* mapped_data = nullptr;
-};
-struct vkpushconstants {
-	int stride;
-	float t;
-	uint32_t materialID;
-	uint32_t modelID;
-	uint32_t frameIndex;
-
-	uint32_t posIdx;
-	uint32_t normIdx;
-	uint32_t uvIdx;
-	uint32_t jointIdx;
-	uint32_t weightIdx;
-	// coloridx
-	uint32_t jointFmt;
-	uint32_t weightFmt;
 };
 
 struct GlobalMaterialHeap {
@@ -254,11 +180,6 @@ struct GlobalBufferHeap {
 };
 
 
-struct alignas(16) DualQuatScale {
-	glm::quat real{};
-	glm::quat dual{};
-	glm::vec4 scale{};
-};
 struct alignas(16) LocalTRS {
 	glm::quat R;
 	glm::vec3 T;
