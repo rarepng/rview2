@@ -270,7 +270,8 @@ namespace vkwind {
 		rdroid::trace_step("find_capable_gpu SUCCESS");
 
 		rdroid::trace_step("Calling SDL_CreateWindow");
-		mvkobjs.wind = SDL_CreateWindow(title.c_str(), 900, 600, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+		mvkobjs.wind =
+			SDL_CreateWindow(title.c_str(), static_cast<int>(gm.bwidth()), static_cast<int>(gm.bheight()), SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
 
 		if (!mvkobjs.wind) {
 			rdroid::trace_step("SDL_CreateWindow FAILED");
@@ -310,7 +311,7 @@ namespace vkwind {
 		rdroid::trace_step("vkrenderer::init SUCCESS");
 
 		rdroid::trace_step("Calling vkrenderer::setsize");
-		vkrenderer::setsize(mvkobjs, 900, 600);
+		vkrenderer::setsize(mvkobjs, gm.bwidth(), gm.bheight());
 
 		rdroid::trace_step("init() FULLY COMPLETE");
 		return true;

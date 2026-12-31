@@ -314,6 +314,9 @@ float map2(glm::vec3 x) {
 static VkQueryPool g_gpuQueryPool = VK_NULL_HANDLE;
 static float g_gpuTimestampPeriod = 0.0f;
 static bool g_gpuQueryUsed[rview::core::MAX_FRAMES_IN_FLIGHT] = {};
+static constexpr uint32_t NSTAMP = 17;
+static uint32_t g_gpuStamps[rview::core::MAX_FRAMES_IN_FLIGHT] = {};
+static mpass g_gpuPasses[rview::core::MAX_FRAMES_IN_FLIGHT][NSTAMP - 1] = {};
 static uint64_t g_lastVmemSample = 0;
 
 
@@ -369,7 +372,7 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 			VkQueryPoolCreateInfo qpci{};
 			qpci.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
 			qpci.queryType = VK_QUERY_TYPE_TIMESTAMP;
-			qpci.queryCount = static_cast<uint32_t>(2 * rview::core::MAX_FRAMES_IN_FLIGHT);
+			qpci.queryCount = static_cast<uint32_t>(NSTAMP * rview::core::MAX_FRAMES_IN_FLIGHT);
 			if (vkCreateQueryPool(mvkobjs.vkdevice.device, &qpci, nullptr, &g_gpuQueryPool) == VK_SUCCESS) {
 				g_gpuTimestampPeriod = period;
 			} else {
@@ -870,6 +873,7 @@ bool vkrenderer::recreateswapchain(rvkbucket& mvkobjs) {
 		return false;
 	}
 
+	setsize(mvkobjs, mvkobjs.width, mvkobjs.height);
 	return true;
 }
 bool vkrenderer::createcommandpool(rvkbucket& mvkobjs) {
@@ -1616,17 +1620,30 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	if (g_gpuQueryPool != VK_NULL_HANDLE && g_gpuQueryUsed[rview::core::currentFrame]) {
-		uint64_t ts[2] = {0, 0};
+		uint64_t ts[NSTAMP] = {};
+		const uint32_t n = g_gpuStamps[rview::core::currentFrame];
 		VkResult qres = vkGetQueryPoolResults(mvkobjs.vkdevice.device,
 											  g_gpuQueryPool,
-											  static_cast<uint32_t>(2 * rview::core::currentFrame),
-											  2,
+											  static_cast<uint32_t>(NSTAMP * rview::core::currentFrame),
+											  n,
 											  sizeof(ts),
 											  ts,
 											  sizeof(uint64_t),
 											  VK_QUERY_RESULT_64_BIT);
-		if (qres == VK_SUCCESS && ts[1] >= ts[0]) {
-			gm.gpu(static_cast<uint64_t>(static_cast<double>(ts[1] - ts[0]) * static_cast<double>(g_gpuTimestampPeriod)));
+		bool ok = qres == VK_SUCCESS;
+
+		for (uint32_t i = 1; ok && i < n; ++i)
+			ok = ts[i] >= ts[i - 1];
+
+		if (ok) {
+			const auto ns = [](uint64_t d) static {
+				return static_cast<uint64_t>(static_cast<double>(d) * static_cast<double>(g_gpuTimestampPeriod));
+			};
+
+			gm.gpu(ns(ts[n - 1] - ts[0]));
+
+			for (uint32_t i = 1; i < n; ++i)
+				gm.pass(g_gpuPasses[rview::core::currentFrame][i - 1], ns(ts[i] - ts[i - 1]));
 		}
 		g_gpuQueryUsed[rview::core::currentFrame] = false;
 	}
@@ -1660,8 +1677,9 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		return false;
 
 	if (g_gpuQueryPool != VK_NULL_HANDLE) {
-		vkCmdResetQueryPool(c, g_gpuQueryPool, static_cast<uint32_t>(2 * rview::core::currentFrame), 2);
-		vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_gpuQueryPool, static_cast<uint32_t>(2 * rview::core::currentFrame));
+		vkCmdResetQueryPool(c, g_gpuQueryPool, static_cast<uint32_t>(NSTAMP * rview::core::currentFrame), NSTAMP);
+		vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_gpuQueryPool, static_cast<uint32_t>(NSTAMP * rview::core::currentFrame));
+		g_gpuStamps[rview::core::currentFrame] = 1;
 	}
 
 
@@ -2089,13 +2107,10 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		else
 			return rpic{mvkobjs.obs_target.img, mvkobjs.obs_target.view, mvkobjs.ext, VK_IMAGE_LAYOUT_GENERAL};
 	}();
+	gm.fsize(pic.ext.width, pic.ext.height);
 
 	// let that sync in
-	currentgraph.add_pass([&mvkobjs, &pic, c] {
-		if constexpr (rdebug::has_tracy) {
-			TracyVkZone(rdebug::tracyCTX, c, "syncs");
-		}
-
+	currentgraph.add_pass(mpass::syncs, [&mvkobjs, &pic, c] {
 		// VkBufferMemoryBarrier2 indirectBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
 		// indirectBarrier.buffer = mvkobjs.globalIndirectBuffers[rview::core::currentFrame].buffer;
 		// indirectBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -2137,11 +2152,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vkCmdPipelineBarrier2(c, &dep);
 	});
 
-	currentgraph.add_pass([c, countOffset, ninst] {
-		if constexpr (rdebug::has_tracy) {
-			TracyVkZone(rdebug::tracyCTX, c, "compute/cull");
-		}
-
+	currentgraph.add_pass(mpass::cull, [c, countOffset, ninst] {
 		vkCmdFillBuffer(c, rview::core::g_indirectCountBuffers.buffer, countOffset, sizeof(uint32_t), 0);
 
 		VkBufferMemoryBarrier2 fillBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
@@ -2207,11 +2218,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vkCmdPipelineBarrier2(c, &computeDep);
 	});
 
-	currentgraph.add_pass([&mvkobjs, &pic, c, countOffset] {
-		if constexpr (rdebug::has_tracy) {
-			TracyVkZone(rdebug::tracyCTX, c, "rendering");
-		}
-
+	currentgraph.add_pass(mpass::main, [&mvkobjs, &pic, c, countOffset] {
 		VkViewport viewport{};
 		viewport.x = 0.0f;
 		viewport.y = static_cast<float>(pic.ext.height);
@@ -2294,11 +2301,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	});
 
 
-	currentgraph.add_pass([&, c] {
-		if constexpr (rdebug::has_tracy) {
-			TracyVkZone(rdebug::tracyCTX, c, "last sync");
-		}
-
+	currentgraph.add_pass(mpass::last, [&, c] {
 		VkImageMemoryBarrier2 barrier{};
 		barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
 		barrier.image = pic.img;
@@ -2328,14 +2331,24 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	});
 
 	gm.stage(mstage::graph);
-	currentgraph.execute();
+	currentgraph.execute([c](mpass id, auto&& run) {
+		{
+			TracyVkZoneTransient(rdebug::tracyCTX, gpuzone, c, mpassname[std::to_underlying(id)], rdebug::has_tracy);
+			run();
+		}
+
+		uint32_t& n = g_gpuStamps[rview::core::currentFrame];
+
+		if (g_gpuQueryPool != VK_NULL_HANDLE && n < NSTAMP) {
+			g_gpuPasses[rview::core::currentFrame][n - 1] = id;
+			vkCmdWriteTimestamp(
+				c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_gpuQueryPool, static_cast<uint32_t>(NSTAMP * rview::core::currentFrame + n));
+			++n;
+		}
+	});
 
 	if constexpr (rdebug::has_tracy) {
 		TracyVkCollect(rdebug::tracyCTX, c);
-	}
-
-	if (g_gpuQueryPool != VK_NULL_HANDLE) {
-		vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_gpuQueryPool, static_cast<uint32_t>(2 * rview::core::currentFrame + 1));
 	}
 
 	if (vkEndCommandBuffer(c) != VK_SUCCESS)

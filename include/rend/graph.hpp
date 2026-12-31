@@ -4,6 +4,7 @@
 #include <memory>
 #include <type_traits>
 #include <new>
+#include <dbg/metrics.hpp>
 #include <tracy/Tracy.hpp>
 
 class alignas(64) RenderGraph {
@@ -30,7 +31,7 @@ class alignas(64) RenderGraph {
 	RenderGraph(const RenderGraph&) = delete;
 	RenderGraph& operator=(const RenderGraph&) = delete;
 
-	template <typename F> void add_pass(F&& f) {
+	template <typename F> void add_pass(mpass id, F&& f) {
 		using DecayedF = std::decay_t<F>;
 
 		void* ptr = buffer + offset;
@@ -47,6 +48,7 @@ class alignas(64) RenderGraph {
 
 		PassRecord& record = passes[pass_count++];
 		record.payload = aligned_ptr;
+		record.id = id;
 
 		record.execute = [](void* data) { (*static_cast<DecayedF*>(data))(); };
 
@@ -57,11 +59,11 @@ class alignas(64) RenderGraph {
 		}
 	}
 
-	inline void execute() {
+	template <typename F> void execute(F&& wrap) {
 
 		for (uint32_t i = 0; i < pass_count; ++i) {
 			// ZoneScopedN("pass");
-			passes[i].execute(passes[i].payload);
+			wrap(passes[i].id, [&r = passes[i]] { r.execute(r.payload); });
 		}
 	}
 
@@ -81,6 +83,7 @@ class alignas(64) RenderGraph {
 		void (*execute)(void*);
 		void (*destroy)(void*);
 		void* payload;
+		mpass id;
 	};
 
 	char* buffer{nullptr};

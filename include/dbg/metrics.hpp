@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 #include <atomic>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -48,6 +49,7 @@ enum struct mstage : uint8_t {
 enum struct mmark : uint8_t { mainentry, initdone, firstframe, firstmodel, allboot, quit, joined, cleaned, count };
 enum struct mstep : uint8_t { queued, started, bakebegin, bakeend, parsed, committed, pushed, ended, spawned, count };
 enum struct mbench : uint8_t { none, boot, quit, drop, count };
+enum struct mpass : uint8_t { syncs, cull, main, last, count };
 
 // names for the report, in enum order
 inline constexpr const char* mphasename[] = {"loading", "steady"};
@@ -57,11 +59,13 @@ inline constexpr const char* mstagename[] = {"fence",  "setup",	   "acquire", "e
 inline constexpr const char* mmarkname[] = {"mainentry", "initdone", "firstframe", "firstmodel", "allboot", "quit", "joined", "cleaned"};
 inline constexpr const char* mkindname[] = {"unknown", "general", "highonly", "main", "sim"};
 inline constexpr const char* mbenchname[] = {"none", "boot", "quit", "drop"};
+inline constexpr const char* mpassname[] = {"syncs", "cull", "main", "last"};
 
 static_assert(sizeof(mphasename) / sizeof(mphasename[0]) == static_cast<uint32_t>(mphase::count));
 static_assert(sizeof(mstagename) / sizeof(mstagename[0]) == static_cast<uint32_t>(mstage::count));
 static_assert(sizeof(mmarkname) / sizeof(mmarkname[0]) == static_cast<uint32_t>(mmark::count));
 static_assert(sizeof(mbenchname) / sizeof(mbenchname[0]) == static_cast<uint32_t>(mbench::count));
+static_assert(sizeof(mpassname) / sizeof(mpassname[0]) == static_cast<uint32_t>(mpass::count));
 
 struct mhist {
 	inline static constexpr uint32_t SUB = 32;
@@ -231,6 +235,7 @@ struct metrics {
 	inline static constexpr uint32_t NST = static_cast<uint32_t>(mstage::count);
 	inline static constexpr uint32_t NMARK = static_cast<uint32_t>(mmark::count);
 	inline static constexpr uint32_t NSTEP = static_cast<uint32_t>(mstep::count);
+	inline static constexpr uint32_t NPASS = static_cast<uint32_t>(mpass::count);
 	inline static constexpr uint32_t NLOADS = 256;
 	inline static constexpr uint32_t NOLOAD = 0xFFFFFFFFu;
 	inline static constexpr uint32_t NSLOTS = 64;
@@ -242,6 +247,7 @@ struct metrics {
 		mhist interval;
 		mhist stage[NST];
 		mhist gpu;
+		mhist pass[NPASS];
 		uint64_t frames = 0;
 		uint64_t quietframes = 0;
 	};
@@ -294,6 +300,8 @@ struct metrics {
 	std::atomic<uint64_t> gafresh{0};
 	uint64_t fabytes = 0;
 	uint32_t faopen = 0;
+	uint32_t fw = 0;
+	uint32_t fh = 0;
 
 	uint64_t freq = 0;
 	uint64_t nframes = 0;
@@ -323,6 +331,8 @@ struct metrics {
 	double bsecs = 0.0;
 	bool bnc = false;
 	const char* bdir = nullptr;
+	uint32_t bw = 900;
+	uint32_t bh = 600;
 
 	double procms = -1.0;
 	uint64_t tmem = 0;
@@ -504,6 +514,15 @@ struct metrics {
 
 	void gpu(uint64_t ns) noexcept {
 		ps[curphase.load(std::memory_order_relaxed) ? 1u : 0u].gpu.add(ns);
+	}
+
+	void pass(mpass p, uint64_t ns) noexcept {
+		ps[curphase.load(std::memory_order_relaxed) ? 1u : 0u].pass[std::to_underlying(p)].add(ns);
+	}
+
+	void fsize(uint32_t w, uint32_t h) noexcept {
+		fw = w;
+		fh = h;
 	}
 
 
@@ -748,6 +767,8 @@ struct metrics {
 		bdir = nullptr;
 		bsecs = 0.0;
 		bnc = false;
+		bw = 900;
+		bh = 600;
 
 		if (!argv)
 			return;
@@ -782,6 +803,21 @@ struct metrics {
 					hassec = true;
 					++i;
 				}
+			} else if (std::strcmp(a, "--size") == 0 && i + 2 < argc && argv[i + 1] && argv[i + 2]) {
+				const auto dim = [](const char* s) static {
+					const char* end = s + std::strlen(s);
+					uint32_t v = 0;
+					return std::from_chars(s, end, v).ptr == end && v <= 16384u ? v : 0u;
+				};
+
+				const uint32_t w = dim(argv[i + 1]);
+				const uint32_t h = dim(argv[i + 2]);
+
+				if (w != 0 && h != 0) {
+					bw = w;
+					bh = h;
+					i += 2;
+				}
 			} else if (std::strcmp(a, "--nocap") == 0) {
 				bnc = true;
 			}
@@ -795,6 +831,14 @@ struct metrics {
 
 	bool bnocap() const noexcept {
 		return bnc;
+	}
+
+	uint32_t bwidth() const noexcept {
+		return bw;
+	}
+
+	uint32_t bheight() const noexcept {
+		return bh;
 	}
 
 	const char* bdrop() const noexcept {
@@ -823,6 +867,9 @@ struct metrics {
 		p.gpu.clear();
 
 		for (mhist& h : p.stage)
+			h.clear();
+
+		for (mhist& h : p.pass)
 			h.clear();
 
 		p.frames = 0;
@@ -860,6 +907,9 @@ struct metrics {
 
 		if (bmode == mbench::drop)
 			bsum();
+
+		if (bmode != mbench::none)
+			bline();
 	}
 
 	void bsum() const noexcept {
@@ -912,6 +962,31 @@ struct metrics {
 		for (uint32_t i = 0; i < n; ++i)
 			if (loads[i].step[std::to_underlying(mstep::spawned)].load(std::memory_order_relaxed) == 0)
 				SDL_Log("drop: missing %s", loads[i].name);
+	}
+
+	void bline() const noexcept {
+		const pstat& p = ps[std::to_underlying(mphase::steady)];
+		const auto mean = [](const mhist& h) static { return h.n ? static_cast<double>(h.sum) / static_cast<double>(h.n) : 0.0; };
+		const double cpu =
+			(mean(p.work) - mean(p.stage[std::to_underlying(mstage::fence)]) - mean(p.stage[std::to_underlying(mstage::acquire)])) * mms(1);
+		char buf[NPASS * 48] = "";
+		std::size_t len = 0;
+
+		for (uint32_t i = 0; i < NPASS && len < sizeof(buf); ++i)
+			if (p.pass[i].n != 0)
+				len += static_cast<std::size_t>(
+					std::snprintf(buf + len, sizeof(buf) - len, "%s%s %.3f", len ? ", " : " | ", mpassname[i], mean(p.pass[i]) / 1e6));
+
+		SDL_Log("bench %s: %ux%u | gpu %.3f ms, p99 %.3f%s | cpu %.3f ms | longest gap %.2f ms | card %.0f MB",
+				mbenchname[std::to_underlying(bmode)],
+				fw,
+				fh,
+				mean(p.gpu) / 1e6,
+				static_cast<double>(p.gpu.pct(0.99)) / 1e6,
+				buf,
+				cpu,
+				mms(p.interval.hi),
+				mmb(vpeak));
 	}
 
 	static uint32_t clamp32(uint64_t v) noexcept {
@@ -1298,6 +1373,24 @@ struct metrics {
 			wghist(f, ps[p].gpu);
 		}
 
+		std::fprintf(f, " },\n  \"pass_ms\": {");
+
+		for (uint32_t p = 0; p < NPH; ++p) {
+			std::fprintf(f, "%s \"%s\": {", p ? "," : "", mphasename[p]);
+			bool any = false;
+
+			for (uint32_t i = 0; i < NPASS; ++i) {
+				if (ps[p].pass[i].n == 0)
+					continue;
+
+				std::fprintf(f, "%s \"%s\": ", any ? "," : "", mpassname[i]);
+				wghist(f, ps[p].pass[i]);
+				any = true;
+			}
+
+			std::fprintf(f, "%s", any ? " }" : "}");
+		}
+
 		std::fprintf(f, " },\n");
 	}
 
@@ -1320,13 +1413,13 @@ struct metrics {
 
 	void wjson(std::FILE* f) const noexcept {
 		std::fprintf(f,
-					 "{\n  \"schema\": 7,\n  \"build\": { \"config\": \"%s\", \"demo\": %d },\n  \"bench\": { \"mode\": \"%s\", \"dir\": ",
+					 "{\n  \"schema\": 8,\n  \"build\": { \"config\": \"%s\", \"demo\": %d },\n  \"bench\": { \"mode\": \"%s\", \"dir\": ",
 					 RVIEW_CONFIG,
 					 mdemo,
 					 mbenchname[static_cast<uint32_t>(bmode)]);
 		wstr(f, bdir ? bdir : "");
 		wnum(f, ", \"seconds\": ", bsecs);
-		std::fprintf(f, ", \"nocap\": %d },\n", bnc ? 1 : 0);
+		std::fprintf(f, ", \"nocap\": %d, \"size\": [%u, %u] },\n", bnc ? 1 : 0, fw, fh);
 		wtimeline(f);
 		wloads(f);
 		wjobs(f);
@@ -1462,6 +1555,8 @@ struct metrics {
 	void fclose() noexcept {}
 	void fend(bool) noexcept {}
 	void gpu(uint64_t) noexcept {}
+	void pass(mpass, uint64_t) noexcept {}
+	void fsize(uint32_t, uint32_t) noexcept {}
 	void vmem(uint64_t, uint64_t) noexcept {}
 	void stick(uint64_t, uint64_t) noexcept {}
 	void sdrop(uint64_t) noexcept {}
@@ -1490,6 +1585,12 @@ struct metrics {
 	void bargs(int, char**) noexcept {}
 	bool bnocap() const noexcept {
 		return false;
+	}
+	uint32_t bwidth() const noexcept {
+		return 900;
+	}
+	uint32_t bheight() const noexcept {
+		return 600;
 	}
 	const char* bdrop() const noexcept {
 		return nullptr;
