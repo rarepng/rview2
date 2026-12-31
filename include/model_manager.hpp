@@ -624,6 +624,15 @@ namespace model_manager {
 
 	inline std::vector<StateChangeReq> g_pendingStateChanges;
 
+	struct rpart {
+		uint32_t pos;
+		uint32_t idx;
+		uint32_t nidx;
+		uint32_t nvert;
+		uint32_t itype;
+		uint32_t alpha;
+	};
+
 	struct CPUModelAsset {
 		bool isSkinned = false;
 		std::unique_ptr<FlatSkeleton> baseSkeleton;
@@ -632,6 +641,7 @@ namespace model_manager {
 		GpuBuffer geometryVBO;
 		std::vector<texdata> textures;
 		std::vector<uint32_t> materialIDs;
+		std::vector<rpart> parts;
 		uint32_t refCount = 0;
 	};
 

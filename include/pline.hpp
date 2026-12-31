@@ -156,8 +156,7 @@ namespace pline {
 	inline VkPipeline pget(rvkbucket& objs, lpline& l, pmake make) noexcept {
 		const VkPipeline p = l.pipe.load(std::memory_order_acquire);
 
-		if (p != VK_NULL_HANDLE || l.asked.load(std::memory_order_relaxed) || !gjobs.isrun() ||
-			l.asked.exchange(true, std::memory_order_relaxed))
+		if (p != VK_NULL_HANDLE || l.asked.load(std::memory_order_relaxed) || !gjobs.isrun() || l.asked.exchange(true, std::memory_order_relaxed))
 			return p;
 
 		gjobs.enqueue(

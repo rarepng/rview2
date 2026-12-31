@@ -207,9 +207,15 @@ namespace model_manager {
 			sm.data.occlusionStrength = 1.0f;
 
 			switch (mat.alphaMode) {
-				case fastgltf::AlphaMode::Opaque: sm.data.alphaMode = ALPHASOLID; break;
-				case fastgltf::AlphaMode::Mask: sm.data.alphaMode = ALPHACUT; break;
-				case fastgltf::AlphaMode::Blend: sm.data.alphaMode = ALPHABLEND; break;
+				case fastgltf::AlphaMode::Opaque:
+					sm.data.alphaMode = ALPHASOLID;
+					break;
+				case fastgltf::AlphaMode::Mask:
+					sm.data.alphaMode = ALPHACUT;
+					break;
+				case fastgltf::AlphaMode::Blend:
+					sm.data.alphaMode = ALPHABLEND;
+					break;
 			}
 			sm.data.alphaCutoff = mat.alphaCutoff;
 			++acounts[sm.data.alphaMode];
@@ -362,13 +368,11 @@ namespace model_manager {
 					const auto& acc = asset.accessors[inPrim.indicesAccessor.value()];
 					outPrim.meta.indexCount = static_cast<uint32_t>(acc.count);
 
-					size_t byteSize = acc.count * fastgltf::getElementByteSize(acc.type, acc.componentType);
-					outPrim.indexBytes.resize(byteSize);
+					const bool slim =
+						acc.componentType == fastgltf::ComponentType::UnsignedByte || acc.componentType == fastgltf::ComponentType::UnsignedShort;
+					outPrim.indexBytes.resize(acc.count * (slim ? sizeof(uint16_t) : sizeof(uint32_t)));
 
-					if (acc.componentType == fastgltf::ComponentType::UnsignedByte) {
-						outPrim.meta.indexType = 0;
-						fastgltf::copyFromAccessor<uint8_t>(asset, acc, outPrim.indexBytes.data());
-					} else if (acc.componentType == fastgltf::ComponentType::UnsignedShort) {
+					if (slim) {
 						outPrim.meta.indexType = 1;
 						fastgltf::copyFromAccessor<uint16_t>(asset, acc, reinterpret_cast<uint16_t*>(outPrim.indexBytes.data()));
 					} else {
@@ -995,7 +999,15 @@ namespace model_manager {
 		GpuBuffer modelVbo{};
 
 		if (tbytes > 0)
-			vkvbo::init(mvkobjs.alloc, modelVbo, tbytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+			vkvbo::init(mvkobjs.alloc,
+						modelVbo,
+						tbytes,
+						VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+							(rays::on ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0),
+						rays::fams);
+
+		std::vector<rpart> parts;
+		parts.reserve(nprims);
 
 		std::vector<PrimitiveMetadata> finalPrimitives;
 		uint32_t totalPrimitiveCount = 0;
@@ -1042,6 +1054,9 @@ namespace model_manager {
 										   ? globalMaterialIds[localMatIdx]
 										   : (globalMaterialIds.empty() ? 0 : globalMaterialIds[0]);
 
+				const uint32_t vstart = static_cast<uint32_t>(currentBufferOffset);
+				prim.meta.vertexCount = static_cast<uint32_t>(prim.vertexBytes[0].size() / (3 * sizeof(float)));
+
 				for (int slot = 0; slot < 6; ++slot) {
 					if (prim.vertexBytes[slot].empty())
 						continue;
@@ -1078,6 +1093,14 @@ namespace model_manager {
 				prim.meta.morphDeltaIdx = prim.morphBytes.empty() ? 0xFFFFFFFF : ublock(prim.morphBytes, mstart, moff);
 
 				finalPrimitives.push_back(prim.meta);
+				parts.push_back(rpart(vstart,
+									  static_cast<uint32_t>(istart + prim.meta.indexByteOffset),
+									  prim.meta.indexCount,
+									  prim.meta.vertexCount,
+									  prim.meta.indexType,
+									  staging.materials.empty()
+										  ? ALPHASOLID
+										  : staging.materials[localMatIdx < staging.materials.size() ? localMatIdx : 0].data.alphaMode));
 			}
 		}
 
@@ -1092,7 +1115,8 @@ namespace model_manager {
 				size_t byteSize = sizeof(DualQuatScale) * pool.frameCount * pool.jointCount;
 				size_t alignedSize = (byteSize + 255) & ~255;
 
-				vkvbo::init(mvkobjs.alloc, pool.bakedAnimVBO, alignedSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+				vkvbo::init(
+					mvkobjs.alloc, pool.bakedAnimVBO, alignedSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, rays::fams);
 
 				if (!pool.finalJointDQs.empty())
 					transferCtx.ubytes(pool.bakedAnimVBO.buffer, 0, pool.finalJointDQs.data(), byteSize);
@@ -1116,8 +1140,8 @@ namespace model_manager {
 				bufferReleases[i].srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
 				bufferReleases[i].dstStageMask = VK_PIPELINE_STAGE_2_NONE;
 				bufferReleases[i].dstAccessMask = 0;
-				bufferReleases[i].srcQueueFamilyIndex = mvkobjs.transferQidx;
-				bufferReleases[i].dstQueueFamilyIndex = mvkobjs.graphicsQidx;
+				bufferReleases[i].srcQueueFamilyIndex = rays::on ? VK_QUEUE_FAMILY_IGNORED : mvkobjs.transferQidx;
+				bufferReleases[i].dstQueueFamilyIndex = rays::on ? VK_QUEUE_FAMILY_IGNORED : mvkobjs.graphicsQidx;
 				bufferReleases[i].buffer = staging.buffersToAcquire[i];
 				bufferReleases[i].offset = 0;
 				bufferReleases[i].size = VK_WHOLE_SIZE;
@@ -1131,7 +1155,7 @@ namespace model_manager {
 			VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
 			b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 			b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+			b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 			b.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
 
 			VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -1249,6 +1273,7 @@ namespace model_manager {
 			cpuAsset.defaultClips = std::move(committedHandles);
 			cpuAsset.textures = std::move(model_textures);
 			cpuAsset.materialIDs = globalMaterialIds;
+			cpuAsset.parts = std::move(parts);
 
 			g_cpuModels[assignedModelID] = std::move(cpuAsset);
 			g_model_filepaths[assignedModelID] = staging.name;

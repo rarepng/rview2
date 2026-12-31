@@ -15,11 +15,7 @@ namespace playout {
 		if (!pline::init(objs,
 						 rview::core::globalPipelineLayout,
 						 skinnedpline,
-						 {.vx = "shaders/vx.spv",
-						  .px = "shaders/px.spv",
-						  .colours = {objs.cformat},
-						  .depth = objs.rddepthformat,
-						  .blend = true}))
+						 {.vx = "shaders/vx.spv", .px = "shaders/px.spv", .colours = {objs.cformat}, .depth = objs.rddepthformat, .blend = true}))
 			return false;
 
 		if (!pline::initcompute(objs, rview::core::globalPipelineLayout, rview::core::globalcullpline, "shaders/cx.spv"))
@@ -28,11 +24,10 @@ namespace playout {
 		return true;
 	}
 	inline bool mkview(rvkbucket& objs, VkPipeline& p) noexcept {
-		return pline::init(
-			objs,
-			rview::core::globalPipelineLayout,
-			p,
-			{.vx = "shaders/fx.spv", .px = "shaders/dv.spv", .colours = {objs.cformat}, .cull = VK_CULL_MODE_NONE});
+		return pline::init(objs,
+						   rview::core::globalPipelineLayout,
+						   p,
+						   {.vx = "shaders/fx.spv", .px = "shaders/dv.spv", .colours = {objs.cformat}, .cull = VK_CULL_MODE_NONE});
 	}
 	inline void cleanup_pipelines(rdev& objs) {
 		pline::cleanup(objs, skinnedpline);
@@ -43,135 +38,121 @@ namespace playout {
 		constexpr uint32_t MAX_BINDLESS = 32768;
 
 
-		std::array<VkDescriptorSetLayoutBinding, 21> bindings{};
+		std::array<VkDescriptorSetLayoutBinding, 22> bindings{};
 
 		// tex
 		bindings[0].binding = 0;
 		bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		bindings[0].descriptorCount = MAX_BINDLESS;
-		bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT;
 
 		// ubo (cam)
 		bindings[1].binding = 1;
 		bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		bindings[1].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[1].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// ssbo (joints)
 		bindings[2].binding = 2;
 		bindings[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[2].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[2].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 
 		// env
 		bindings[3].binding = 3;
 		bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		bindings[3].descriptorCount = 1;
-		bindings[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
 		// ssbo (mats)
 		bindings[4].binding = 4;
 		bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[4].descriptorCount = 1;
-		bindings[4].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 		// vbo
 		bindings[5].binding = 5;
 		bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[5].descriptorCount = MAX_BINDLESS;
-		bindings[5].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 
 		// ebo
 		bindings[6].binding = 6;
 		bindings[6].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[6].descriptorCount = MAX_BINDLESS;
-		bindings[6].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 
 		// instances [[culling]]
 		bindings[7].binding = 7;
 		bindings[7].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[7].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[7].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// indirect drawing
 		bindings[8].binding = 8;
 		bindings[8].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[8].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[8].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// visibility buffer?
 		bindings[9].binding = 9;
 		bindings[9].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[9].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[9].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// particle system(s)
 		bindings[10].binding = 10;
 		bindings[10].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[10].descriptorCount = MAX_BINDLESS;
-		bindings[10].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// 12th [[deferred]]
 		bindings[11].binding = 11;
 		bindings[11].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[11].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[11].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// raw byte index
 		bindings[12].binding = 12;
 		bindings[12].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[12].descriptorCount = 1;
-		bindings[12].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// Binding 13: Primitive Registry
 		bindings[13].binding = 13;
 		bindings[13].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[13].descriptorCount = 1;
-		bindings[13].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// Binding 14: Model Registry
 		bindings[14].binding = 14;
 		bindings[14].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[14].descriptorCount = 1;
-		bindings[14].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// indirect UNindexed commands
 		bindings[15].binding = 15;
 		bindings[15].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[15].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[15].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// indirect count
 		bindings[16].binding = 16;
 		bindings[16].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[16].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[16].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// static morph deltas
 		bindings[17].binding = 17;
 		bindings[17].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[17].descriptorCount = 1;
-		bindings[17].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 
 		// dynamic morph targets per frame
 		bindings[18].binding = 18;
 		bindings[18].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[18].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[18].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 
 		// cooked animation pool tracks
 		bindings[19].binding = 19;
 		bindings[19].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[19].descriptorCount = MAX_BINDLESS;
-		bindings[19].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
 
 		// world transforms
 		bindings[20].binding = 20;
 		bindings[20].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		bindings[20].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
-		bindings[20].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
 
-		std::array<VkDescriptorBindingFlags, 21> flags{};
+		bindings[21].binding = 21;
+		bindings[21].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+		bindings[21].descriptorCount = 8;
+
+		for (auto& b : bindings)
+			b.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+
+		std::array<VkDescriptorBindingFlags, 22> flags{};
 		VkDescriptorBindingFlags bindlessFlags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
 
 		flags[0] = bindlessFlags;
@@ -195,6 +176,7 @@ namespace playout {
 		flags[18] = bindlessFlags;
 		flags[19] = bindlessFlags;
 		flags[20] = bindlessFlags;
+		flags[21] = bindlessFlags;
 
 		VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
 		flagsInfo.bindingCount = static_cast<uint32_t>(flags.size());
@@ -209,13 +191,15 @@ namespace playout {
 		if (vkCreateDescriptorSetLayout(objs.vkdevice.device, &layoutInfo, nullptr, &rview::core::globalBindlessLayout) != VK_SUCCESS)
 			return false;
 
-		std::array<VkDescriptorPoolSize, 3> poolSizes{};
+		std::array<VkDescriptorPoolSize, 4> poolSizes{};
 		poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 		poolSizes[0].descriptorCount = MAX_BINDLESS + 2;
 		poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		poolSizes[1].descriptorCount = rview::core::MAX_FRAMES_IN_FLIGHT;
 		poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		poolSizes[2].descriptorCount = (MAX_BINDLESS * 4) + (rview::core::MAX_FRAMES_IN_FLIGHT * 12) + 4; // total descriptor counts
+		poolSizes[3].type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+		poolSizes[3].descriptorCount = bindings[21].descriptorCount;
 
 		VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 		poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;

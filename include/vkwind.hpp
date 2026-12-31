@@ -22,6 +22,7 @@
 #include <misc/cpp/imgui_stdlib.h>
 #include <dbg/trace.hpp>
 #include <dbg/metrics.hpp>
+#include <rend/rays.hpp>
 
 
 static inline VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
@@ -60,9 +61,11 @@ namespace vkwind {
 		f13.synchronization2 = VK_TRUE;
 		f13.shaderDemoteToHelperInvocation = VK_TRUE;
 		VkPhysicalDeviceVulkan12Features f12{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-		// f12.bufferDeviceAddress = VK_TRUE;
+		f12.bufferDeviceAddress = VK_TRUE;
+		f12.shaderStorageBufferArrayNonUniformIndexing = VK_TRUE;
+		f12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
 		f12.runtimeDescriptorArray = VK_TRUE;
-		// f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+		f12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 		f12.storageBuffer8BitAccess = VK_TRUE;
 		// f12.uniformAndStorageBuffer8BitAccess = VK_TRUE;
 		f12.shaderInt8 = VK_TRUE;
@@ -231,6 +234,7 @@ namespace vkwind {
 		}
 
 		rdroid::trace_step("finalize_device: Building Device");
+		rays::want(candidate_gpu);
 		vkb::DeviceBuilder dev_builder{candidate_gpu};
 		auto dev_ret = dev_builder.build();
 
@@ -241,6 +245,7 @@ namespace vkwind {
 
 		rdroid::trace_step("finalize_device: Device built successfully");
 		mvkobjs.vkdevice = dev_ret.value();
+		rays::load(mvkobjs);
 
 		rctx ctx;
 		return ctx;

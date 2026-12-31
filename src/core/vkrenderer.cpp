@@ -744,6 +744,7 @@ bool vkrenderer::initvma(rdev& mvkobjs) {
 
 	//dbg only require VK_EXT_MEMORY_BUDGET_EXTENSION_NAME
 	// allocinfo.flags = VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+	allocinfo.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
 	if (vmaCreateAllocator(&allocinfo, &mvkobjs.alloc) != VK_SUCCESS) {
 		return false;
 	}
@@ -751,6 +752,7 @@ bool vkrenderer::initvma(rdev& mvkobjs) {
 	return true;
 }
 bool vkrenderer::getqueue(rvkbucket& mvkobjs) {
+	rays::load(mvkobjs);
 	mvkobjs.graphicsQ = mvkobjs.vkdevice.get_queue(vkb::QueueType::graphics).value();
 	mvkobjs.graphicsQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::graphics).value();
 	if (mvkobjs.surface) {
@@ -778,7 +780,26 @@ bool vkrenderer::getqueue(rvkbucket& mvkobjs) {
 
 	rview::core::tqmtx = mvkobjs.transferQ == mvkobjs.graphicsQ ? &rview::core::gqmtx : &rview::core::uqmtx;
 
-	SDL_Log("[rview2] uploads: queue family %u, graphics: %u", mvkobjs.transferQidx, mvkobjs.graphicsQidx);
+	mvkobjs.computeQ = mvkobjs.graphicsQ;
+	mvkobjs.computeQidx = mvkobjs.graphicsQidx;
+
+	if (const auto compute_queue_ret = mvkobjs.vkdevice.get_queue(vkb::QueueType::compute)) {
+		mvkobjs.computeQ = compute_queue_ret.value();
+		mvkobjs.computeQidx = mvkobjs.vkdevice.get_queue_index(vkb::QueueType::compute).value();
+	}
+
+	rview::core::bqmtx = mvkobjs.computeQ == mvkobjs.graphicsQ	 ? &rview::core::gqmtx
+						 : mvkobjs.computeQ == mvkobjs.transferQ ? rview::core::tqmtx
+																 : &rview::core::cqmtx;
+
+	if (rays::on) {
+		for (const uint32_t f : {mvkobjs.graphicsQidx, mvkobjs.computeQidx, mvkobjs.transferQidx}) {
+			if (!std::ranges::contains(rays::fams, f))
+				rays::fams.push_back(f);
+		}
+	}
+
+	SDL_Log("[rview2] uploads: queue family %u, graphics: %u, builds: %u", mvkobjs.transferQidx, mvkobjs.graphicsQidx, mvkobjs.computeQidx);
 	return true;
 }
 bool vkrenderer::createdepthbuffer(rvkbucket& mvkobjs) {
@@ -1422,10 +1443,11 @@ void vkrenderer::commitspawn(rdev& mvkobjs, VkCommandBuffer c, model_manager::St
 			acquires[i].sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
 			acquires[i].srcStageMask = VK_PIPELINE_STAGE_2_NONE;
 			acquires[i].srcAccessMask = 0;
-			acquires[i].dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+			acquires[i].dstStageMask =
+				VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 			acquires[i].dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
-			acquires[i].srcQueueFamilyIndex = mvkobjs.transferQidx;
-			acquires[i].dstQueueFamilyIndex = mvkobjs.graphicsQidx;
+			acquires[i].srcQueueFamilyIndex = rays::on ? VK_QUEUE_FAMILY_IGNORED : mvkobjs.transferQidx;
+			acquires[i].dstQueueFamilyIndex = rays::on ? VK_QUEUE_FAMILY_IGNORED : mvkobjs.graphicsQidx;
 			acquires[i].buffer = drop.buffersToAcquire[i];
 			acquires[i].offset = 0;
 			acquires[i].size = VK_WHOLE_SIZE;
@@ -1436,7 +1458,7 @@ void vkrenderer::commitspawn(rdev& mvkobjs, VkCommandBuffer c, model_manager::St
 			imgAcquires[i].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
 			imgAcquires[i].srcStageMask = VK_PIPELINE_STAGE_2_NONE;
 			imgAcquires[i].srcAccessMask = 0;
-			imgAcquires[i].dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+			imgAcquires[i].dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 			imgAcquires[i].dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
 			imgAcquires[i].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 			imgAcquires[i].newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -2190,102 +2212,101 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vkCmdSetScissor(c, 0, 1, &scissor);
 	};
 
-	currentgraph.add_pass(mpass::cull,
-						  {{rres::ndraws, ruse::cwrite}, {rres::draws, ruse::cwrite}, {rres::insts, ruse::cwrite}},
-						  [c, countOffset, ninst] {
-		vkCmdFillBuffer(c, rview::core::g_indirectCountBuffers.buffer, countOffset, sizeof(uint32_t), 0);
+	currentgraph.add_pass(
+		mpass::cull, {{rres::ndraws, ruse::cwrite}, {rres::draws, ruse::cwrite}, {rres::insts, ruse::cwrite}}, [c, countOffset, ninst] {
+			vkCmdFillBuffer(c, rview::core::g_indirectCountBuffers.buffer, countOffset, sizeof(uint32_t), 0);
 
-		VkBufferMemoryBarrier2 fillBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
-		fillBarrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-		fillBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-		fillBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-		fillBarrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
-		fillBarrier.buffer = rview::core::g_indirectCountBuffers.buffer;
-		fillBarrier.size = sizeof(uint32_t);
+			VkBufferMemoryBarrier2 fillBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+			fillBarrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+			fillBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+			fillBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+			fillBarrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+			fillBarrier.buffer = rview::core::g_indirectCountBuffers.buffer;
+			fillBarrier.size = sizeof(uint32_t);
 
-		VkDependencyInfo fillDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-		fillDep.bufferMemoryBarrierCount = 1;
-		fillDep.pBufferMemoryBarriers = &fillBarrier;
-		vkCmdPipelineBarrier2(c, &fillDep);
+			VkDependencyInfo fillDep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+			fillDep.bufferMemoryBarrierCount = 1;
+			fillDep.pBufferMemoryBarriers = &fillBarrier;
+			vkCmdPipelineBarrier2(c, &fillDep);
 
-		if (ninst == 0)
-			return;
+			if (ninst == 0)
+				return;
 
-		vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, rview::core::globalcullpline);
-		vkCmdBindDescriptorSets(
-			c, VK_PIPELINE_BIND_POINT_COMPUTE, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
-
-		vkpushconstants pc{};
-		pc.stride = ninst;
-		pc.frameIndex = rview::core::currentFrame;
-		vkCmdPushConstants(c,
-						   rview::core::globalPipelineLayout,
-						   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
-						   0,
-						   sizeof(vkpushconstants),
-						   &pc);
-
-		vkCmdDispatch(c, (ninst + 63) / 64, 1, 1);
-	});
-
-	currentgraph.add_pass(mpass::main,
-						  {{rres::colour, ruse::target},
-						   {rres::depth, ruse::ztest},
-						   {rres::draws, ruse::indirect},
-						   {rres::ndraws, ruse::indirect},
-						   {rres::insts, ruse::vread}},
-						  [&bscope, c, countOffset] {
-		bscope(VK_ATTACHMENT_LOAD_OP_CLEAR, true);
-
-		vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, playout::skinnedpline);
-		vkCmdBindDescriptorSets(
-			c, VK_PIPELINE_BIND_POINT_GRAPHICS, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
-
-		vkpushconstants pc_mdi{};
-		pc_mdi.frameIndex = rview::core::currentFrame;
-		vkCmdPushConstants(c,
-						   rview::core::globalPipelineLayout,
-						   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
-						   0,
-						   sizeof(vkpushconstants),
-						   &pc_mdi);
-
-		vkCmdDrawIndirectCount(c,
-							   rview::core::g_indirectCommandBuffers[rview::core::currentFrame].buffer,
-							   0,
-							   rview::core::g_indirectCountBuffers.buffer,
-							   countOffset,
-							   MAXDRAWS,
-							   sizeof(VkDrawIndirectCommand));
-
-		vkCmdEndRendering(c);
-	});
-
-	const VkPipeline viewp = sw.view == pview::off ? VK_NULL_HANDLE : pline::pget(mvkobjs, playout::viewpline, playout::mkview);
-
-	if (viewp != VK_NULL_HANDLE) {
-		currentgraph.add_pass(mpass::view,
-							  {{rres::colour, ruse::target}, {rres::depth, ruse::pread}},
-							  [&bscope, c, viewp, mode = std::to_underlying(sw.view)] {
-			bscope(VK_ATTACHMENT_LOAD_OP_LOAD, false);
-
-			vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, viewp);
+			vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, rview::core::globalcullpline);
 			vkCmdBindDescriptorSets(
-				c, VK_PIPELINE_BIND_POINT_GRAPHICS, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
+				c, VK_PIPELINE_BIND_POINT_COMPUTE, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
 
-			vkpushconstants pc_view{};
-			pc_view.frameIndex = rview::core::currentFrame;
-			pc_view.mode = mode;
+			vkpushconstants pc{};
+			pc.stride = ninst;
+			pc.frameIndex = rview::core::currentFrame;
 			vkCmdPushConstants(c,
 							   rview::core::globalPipelineLayout,
 							   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
 							   0,
 							   sizeof(vkpushconstants),
-							   &pc_view);
+							   &pc);
 
-			vkCmdDraw(c, 3, 1, 0, 0);
+			vkCmdDispatch(c, (ninst + 63) / 64, 1, 1);
+		});
+
+	currentgraph.add_pass(
+		mpass::main,
+		{{rres::colour, ruse::target},
+		 {rres::depth, ruse::ztest},
+		 {rres::draws, ruse::indirect},
+		 {rres::ndraws, ruse::indirect},
+		 {rres::insts, ruse::vread}},
+		[&bscope, c, countOffset] {
+			bscope(VK_ATTACHMENT_LOAD_OP_CLEAR, true);
+
+			vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, playout::skinnedpline);
+			vkCmdBindDescriptorSets(
+				c, VK_PIPELINE_BIND_POINT_GRAPHICS, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
+
+			vkpushconstants pc_mdi{};
+			pc_mdi.frameIndex = rview::core::currentFrame;
+			vkCmdPushConstants(c,
+							   rview::core::globalPipelineLayout,
+							   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
+							   0,
+							   sizeof(vkpushconstants),
+							   &pc_mdi);
+
+			vkCmdDrawIndirectCount(c,
+								   rview::core::g_indirectCommandBuffers[rview::core::currentFrame].buffer,
+								   0,
+								   rview::core::g_indirectCountBuffers.buffer,
+								   countOffset,
+								   MAXDRAWS,
+								   sizeof(VkDrawIndirectCommand));
+
 			vkCmdEndRendering(c);
 		});
+
+	const VkPipeline viewp = sw.view == pview::off ? VK_NULL_HANDLE : pline::pget(mvkobjs, playout::viewpline, playout::mkview);
+
+	if (viewp != VK_NULL_HANDLE) {
+		currentgraph.add_pass(
+			mpass::view, {{rres::colour, ruse::target}, {rres::depth, ruse::pread}}, [&bscope, c, viewp, mode = std::to_underlying(sw.view)] {
+				bscope(VK_ATTACHMENT_LOAD_OP_LOAD, false);
+
+				vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, viewp);
+				vkCmdBindDescriptorSets(
+					c, VK_PIPELINE_BIND_POINT_GRAPHICS, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
+
+				vkpushconstants pc_view{};
+				pc_view.frameIndex = rview::core::currentFrame;
+				pc_view.mode = mode;
+				vkCmdPushConstants(c,
+								   rview::core::globalPipelineLayout,
+								   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
+								   0,
+								   sizeof(vkpushconstants),
+								   &pc_view);
+
+				vkCmdDraw(c, 3, 1, 0, 0);
+				vkCmdEndRendering(c);
+			});
 	}
 
 	if constexpr (W) {

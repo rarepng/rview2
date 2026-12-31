@@ -536,7 +536,7 @@ void client::ui(rvkbucket&, VkCommandBuffer) {
 	const uint64_t ms = tmillis(uint64_t{s.rtick} + s.pen);
 
 	ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
-	
+
 	swui();
 
 	if (ImGui::Begin("race", nullptr, flags)) {

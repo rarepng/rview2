@@ -231,6 +231,8 @@ namespace rview {
 		inline std::mutex gqmtx;
 		inline std::mutex uqmtx;
 		inline std::mutex* tqmtx = &gqmtx;
+		inline std::mutex cqmtx;
+		inline std::mutex* bqmtx = &gqmtx;
 		struct DummyTexture {
 			VkImage image = VK_NULL_HANDLE;
 			VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -364,10 +366,12 @@ struct alignas(64) rdev {
 	VkQueue graphicsQ{VK_NULL_HANDLE};
 	VkQueue presentQ{VK_NULL_HANDLE};
 	VkQueue transferQ{VK_NULL_HANDLE};
+	VkQueue computeQ{VK_NULL_HANDLE};
 
 	uint32_t graphicsQidx{};
 	uint32_t presentQidx{};
 	uint32_t transferQidx{};
+	uint32_t computeQidx{};
 
 	rctx ctx{};
 	DeletionQueue deletionQ{};

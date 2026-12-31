@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <imgui.h>
 #include <iterator>
+#include <rend/rays.hpp>
 #include <string_view>
 #include <utility>
 #include "../../shaders/shared.h"
@@ -19,7 +20,12 @@ inline pswitch g_switch{};
 
 inline void swargs(int argc, char** argv) noexcept {
 	for (int i = 1; i < argc; ++i) {
-		if (std::string_view{argv[i]} != "--view")
+		const std::string_view arg{argv[i]};
+
+		if (arg == "--norays")
+			rays::never = true;
+
+		if (arg != "--view")
 			continue;
 
 		const std::string_view name = ++i < argc ? argv[i] : "";
