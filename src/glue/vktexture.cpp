@@ -17,6 +17,7 @@
 #include <core/rvk.hpp>
 #include <vktex.hpp>
 #include <model_manager.hpp>
+#include <rend/envlight.hpp>
 
 
 //todo: use the proper pools, descriptors, layouts and buffers
@@ -394,11 +395,16 @@ namespace rview::rvk::tex {
 		vmaCreateBuffer(rdata.alloc, &stage_info, &stage_alloc_info, &stage_buf, &stage_alloc, &smem);
 
 		uint32_t* dst = static_cast<uint32_t*>(smem.pMappedData);
-		for (const VkBufferImageCopy& lvl : copies) {
+		for (bool picked = false; const VkBufferImageCopy& lvl : copies) {
 			const size_t mw = lvl.imageExtent.width, mh = lvl.imageExtent.height;
 			for (size_t i = 0; i < mw * mh; i++)
 				dst[i] = prgbe(pixels + i * 3);
 			dst += mw * mh;
+
+			if (!picked && mw <= 256) {
+				epick(pixels, lvl.imageExtent.width, lvl.imageExtent.height);
+				picked = true;
+			}
 
 			const size_t nw = std::max(mw / 2, 1uz), nh = std::max(mh / 2, 1uz);
 			const size_t sx = mw > 1 ? 3uz : 0uz, sy = mh > 1 ? mw * 3 : 0uz;
@@ -412,6 +418,7 @@ namespace rview::rvk::tex {
 				}
 		}
 		vmaFlushAllocation(rdata.alloc, stage_alloc, 0, VK_WHOLE_SIZE);
+		escale({pixels[0], pixels[1], pixels[2]});
 		stbi_image_free(pixels);
 
 		VkCommandBufferBeginInfo begin_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,

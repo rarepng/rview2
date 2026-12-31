@@ -177,6 +177,8 @@ struct vkpushconstants {
 	suvec2 top;
 };
 
+SCONST uint32_t ENVLIGHTS = 16;
+
 struct SALIGN cams {
 	smat4 view;
 	smat4 projection;
@@ -184,6 +186,12 @@ struct SALIGN cams {
 	float _pad;
 	smat4 invrel;
 	svec4 screen;
+	svec4 edir[ENVLIGHTS];
+	svec4 ecol[ENVLIGHTS];
+	float eamount;
+	uint32_t nlight;
+	uint32_t nray;
+	uint32_t _pad2;
 };
 
 SCONST uint32_t ALPHASOLID = 0;
@@ -209,7 +217,8 @@ static_assert(sizeof(GPUEntityState) == 64 && offsetof(GPUEntityState, tint) == 
 static_assert(sizeof(DualQuatScale) == 48);
 static_assert(sizeof(PrimitiveMetadata) == 100);
 static_assert(sizeof(ModelMetadata) == 32);
-static_assert(sizeof(cams) == 224 && offsetof(cams, camPos) == 128 && offsetof(cams, invrel) == 144 && offsetof(cams, screen) == 208);
+static_assert(sizeof(cams) == 752 && offsetof(cams, camPos) == 128 && offsetof(cams, invrel) == 144 && offsetof(cams, screen) == 208 &&
+			  offsetof(cams, edir) == 224 && offsetof(cams, ecol) == 480 && offsetof(cams, eamount) == 736);
 static_assert(sizeof(srow) == 64 && offsetof(srow, idmask) == 48 && offsetof(srow, addr) == 56);
 static_assert(sizeof(vkpushconstants) == 40 && offsetof(vkpushconstants, rows) == 16 && offsetof(vkpushconstants, top) == 32);
 #endif

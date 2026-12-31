@@ -1919,6 +1919,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	client::frame(mvkobjs);
 	const pswitch sw = g_switch;
+	const elight sl = g_light;
 
 	gm.stage(mstage::statechg);
 	rview::core::global_frame_counter.fetch_add(1, std::memory_order_relaxed);
@@ -2172,12 +2173,18 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		rel[3] = svec4{0.0f, 0.0f, 0.0f, 1.0f};
 		const svec2 ext{static_cast<float>(pic.ext.width), static_cast<float>(pic.ext.height)};
 
-		const cams cam{.view = persviewproj[0],
-					   .projection = persviewproj[1],
-					   .camPos = rview::core::camwpos,
-					   ._pad = 0.0f,
-					   .invrel = glm::inverse(persviewproj[1] * rel),
-					   .screen = svec4{ext, 1.0f / ext}};
+		cams cam{.view = persviewproj[0],
+				 .projection = persviewproj[1],
+				 .camPos = rview::core::camwpos,
+				 ._pad = 0.0f,
+				 .invrel = glm::inverse(persviewproj[1] * rel),
+				 .screen = svec4{ext, 1.0f / ext},
+				 .eamount = g_env.n != 0 ? sl.amount : 0.0f,
+				 .nlight = g_env.n,
+				 .nray = std::min(sl.dirs, g_env.n),
+				 ._pad2 = 0};
+		std::ranges::copy(g_env.dir, cam.edir);
+		std::ranges::copy(g_env.col, cam.ecol);
 		std::memcpy(rview::core::globalCameraUBO[rview::core::currentFrame].mapped_data, &cam, sizeof(cam));
 
 		vmaFlushAllocation(mvkobjs.alloc, rview::core::globalCameraUBO[rview::core::currentFrame].alloc, 0, VK_WHOLE_SIZE);
@@ -2290,55 +2297,55 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			vkCmdDispatch(c, (ninst + 63) / 64, 1, 1);
 		});
 
-	const auto dlist =
-		[&vscope, c, countOffset](VkImageView view, VkPipeline p) {
-			vscope(view, VK_ATTACHMENT_LOAD_OP_CLEAR, true);
+	const auto dlist = [&vscope, c, countOffset](VkImageView view, VkPipeline p) {
+		vscope(view, VK_ATTACHMENT_LOAD_OP_CLEAR, true);
 
-			vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-			vkCmdBindDescriptorSets(
-				c, VK_PIPELINE_BIND_POINT_GRAPHICS, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
+		vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+		vkCmdBindDescriptorSets(
+			c, VK_PIPELINE_BIND_POINT_GRAPHICS, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
 
-			vkpushconstants pc_mdi{};
-			pc_mdi.frameIndex = rview::core::currentFrame;
-			vkCmdPushConstants(c,
-							   rview::core::globalPipelineLayout,
-							   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
+		vkpushconstants pc_mdi{};
+		pc_mdi.frameIndex = rview::core::currentFrame;
+		vkCmdPushConstants(c,
+						   rview::core::globalPipelineLayout,
+						   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
+						   0,
+						   sizeof(vkpushconstants),
+						   &pc_mdi);
+
+		vkCmdDrawIndirectCount(c,
+							   rview::core::g_indirectCommandBuffers[rview::core::currentFrame].buffer,
 							   0,
-							   sizeof(vkpushconstants),
-							   &pc_mdi);
+							   rview::core::g_indirectCountBuffers.buffer,
+							   countOffset,
+							   MAXDRAWS,
+							   sizeof(VkDrawIndirectCommand));
 
-			vkCmdDrawIndirectCount(c,
-								   rview::core::g_indirectCommandBuffers[rview::core::currentFrame].buffer,
-								   0,
-								   rview::core::g_indirectCountBuffers.buffer,
-								   countOffset,
-								   MAXDRAWS,
-								   sizeof(VkDrawIndirectCommand));
-
-			vkCmdEndRendering(c);
-		};
+		vkCmdEndRendering(c);
+	};
 
 	if (dready) {
 		rimg(rres::normal, norm->img, VK_IMAGE_ASPECT_COLOR_BIT);
 
-		currentgraph.add_pass(
-			mpass::depth,
-			{{rres::normal, ruse::target},
-			 {rres::depth, ruse::ztest},
-			 {rres::draws, ruse::indirect},
-			 {rres::ndraws, ruse::indirect},
-			 {rres::insts, ruse::vread}},
-			[&dlist, view = norm->view, normp] { dlist(view, normp); });
+		currentgraph.add_pass(mpass::depth,
+							  {{rres::normal, ruse::target},
+							   {rres::depth, ruse::ztest},
+							   {rres::draws, ruse::indirect},
+							   {rres::ndraws, ruse::indirect},
+							   {rres::insts, ruse::vread}},
+							  [&dlist, view = norm->view, normp] { dlist(view, normp); });
 	}
 
-	currentgraph.add_pass(
-		mpass::main,
-		{{rres::colour, ruse::target},
-		 {rres::depth, ruse::ztest},
-		 {rres::draws, ruse::indirect},
-		 {rres::ndraws, ruse::indirect},
-		 {rres::insts, ruse::vread}},
-		[&dlist, &pic] { dlist(pic.view, playout::skinnedpline); });
+	const VkPipeline litp = sw.light ? pline::pget(mvkobjs, playout::litpline, playout::mklit) : VK_NULL_HANDLE;
+	const VkPipeline mainp = litp != VK_NULL_HANDLE ? litp : playout::skinnedpline;
+
+	currentgraph.add_pass(mpass::main,
+						  {{rres::colour, ruse::target},
+						   {rres::depth, ruse::ztest},
+						   {rres::draws, ruse::indirect},
+						   {rres::ndraws, ruse::indirect},
+						   {rres::insts, ruse::vread}},
+						  [&dlist, &pic, mainp] { dlist(pic.view, mainp); });
 
 	const bool plain = sw.view != pview::off && sw.view != pview::rays;
 	const VkPipeline viewp = plain ? pline::pget(mvkobjs, playout::viewpline, playout::mkview) : rready ? rayp : VK_NULL_HANDLE;

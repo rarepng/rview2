@@ -1,10 +1,12 @@
 #pragma once
 #include <SDL3/SDL_log.h>
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <imgui.h>
 #include <iterator>
 #include <ranges>
+#include <rend/envlight.hpp>
 #include <rend/rays.hpp>
 #include <string_view>
 #include <utility>
@@ -17,6 +19,7 @@ static_assert(std::size(pviewname) == std::to_underlying(pview::count));
 struct pswitch {
 	pview view = pview::off;
 	bool structs = false;
+	bool light = false;
 };
 inline pswitch g_switch{};
 
@@ -25,7 +28,7 @@ struct sname {
 	bool pswitch::* on;
 	bool ray;
 };
-inline constexpr sname snames[] = {{"structures", &pswitch::structs, true}};
+inline constexpr sname snames[] = {{"structures", &pswitch::structs, true}, {"light", &pswitch::light, false}};
 
 inline void swargs(int argc, char** argv) noexcept {
 	for (int i = 1; i < argc; ++i) {
@@ -47,6 +50,19 @@ inline void swargs(int argc, char** argv) noexcept {
 			for (const sname& s : snames)
 				SDL_Log("  %s", s.name);
 
+			continue;
+		}
+
+		if (arg == "--dirs") {
+			const std::string_view num = ++i < argc ? argv[i] : "";
+			uint32_t n = 0;
+
+			if (std::from_chars(num.begin(), num.end(), n).ptr == num.end() && n >= 1 && n <= ENVLIGHTS) {
+				g_light.dirs = n;
+				continue;
+			}
+
+			SDL_Log("--dirs: \"%.*s\" is no number from 1 to %u", static_cast<int>(num.size()), num.data(), ENVLIGHTS);
 			continue;
 		}
 
@@ -90,6 +106,12 @@ inline void swui() noexcept {
 			ImGui::BeginDisabled(s.ray && !rays::on);
 			ImGui::Checkbox(s.name, &(g_switch.*s.on));
 			ImGui::EndDisabled();
+		}
+
+		if (ImGui::CollapsingHeader("light##knobs")) {
+			constexpr uint32_t one = 1;
+			ImGui::SliderFloat("amount", &g_light.amount, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::SliderScalar("dirs", ImGuiDataType_U32, &g_light.dirs, &one, &ENVLIGHTS, nullptr, ImGuiSliderFlags_AlwaysClamp);
 		}
 	}
 
