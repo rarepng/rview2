@@ -1,5 +1,6 @@
 #include <model_manager.hpp>
 #include <vkvbo.hpp>
+#include <algorithm>
 #include <fstream>
 #include <simdjson.h>
 #include <unordered_map>
@@ -827,6 +828,20 @@ namespace model_manager {
 	}
 
 	uint32_t cmodel(rdev& mvkobjs, StagingModelData& staging, std::vector<uint32_t>& uploadedTextureBindlessIDs) {
+		static std::atomic<uint32_t> taken{0};
+		const uint32_t nprims = std::max(
+			1u, std::ranges::fold_left(staging.meshes, 0u, [](uint32_t n, const auto& mesh) { return n + static_cast<uint32_t>(mesh.primitives.size()); }));
+
+		if (taken.fetch_add(nprims, std::memory_order_relaxed) + nprims > AssetRegistry::MAXPRIMS) {
+			taken.fetch_sub(nprims, std::memory_order_relaxed);
+			SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+							"No room for %u more primitives, the limit is %u:\n %s",
+							nprims,
+							AssetRegistry::MAXPRIMS,
+							staging.name.data());
+			return 0xFFFFFFFF;
+		}
+
 		StagingBelt* activeWorkerBelt = wpop(mvkobjs.alloc);
 
 		VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -915,23 +930,64 @@ namespace model_manager {
 			vmaFlushAllocation(mvkobjs.alloc, rview::core::global_materials.alloc, 0, VK_WHOLE_SIZE);
 		}
 
-		GpuBuffer modelVbo{};
+		VkDeviceSize vbytes = 0;
+		VkDeviceSize ibytes = 0;
+		VkDeviceSize mbytes = 0;
 
-		if (staging.strictAlignedTotalBytes > 0) {
-			vkvbo::init(
-				mvkobjs.alloc, modelVbo, staging.strictAlignedTotalBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+		for (const auto& mesh : staging.meshes) {
+			for (const auto& prim : mesh.primitives) {
+				for (int slot = 0; slot < 6; ++slot)
+					vbytes += (prim.vertexBytes[slot].size() + 255) & ~255uz;
+
+				ibytes += (prim.indexBytes.size() + 3) & ~3uz;
+				mbytes += (prim.morphBytes.size() + 3) & ~3uz;
+			}
 		}
 
+		const VkDeviceSize istart = vbytes;
+		const VkDeviceSize mstart = (istart + ibytes + 255) & ~255uz;
+		const VkDeviceSize tbytes = mstart + mbytes;
+
+		GpuBuffer modelVbo{};
+
+		if (tbytes > 0)
+			vkvbo::init(mvkobjs.alloc, modelVbo, tbytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+
 		std::vector<PrimitiveMetadata> finalPrimitives;
-		std::vector<uint8_t> localRawIndices;
-		std::vector<uint8_t> localMorphBytes;
 		uint32_t totalPrimitiveCount = 0;
 		VkDeviceSize currentBufferOffset = 0;
+		VkDeviceSize ioff = 0;
+		VkDeviceSize moff = 0;
 
 		std::vector<VkDescriptorBufferInfo> bufferInfos;
 		std::vector<uint32_t> bIndices;
 		bufferInfos.reserve(staging.meshes.size() * 10 * 6);
 		bIndices.reserve(staging.meshes.size() * 10 * 6);
+
+		const auto tslot = [&](VkDeviceSize start, VkDeviceSize size) {
+			if (size == 0)
+				return 0xFFFFFFFF;
+
+			const uint32_t bIdx = rview::core::globalBufferCounter.fetch_add(1, std::memory_order_relaxed);
+			bufferInfos.push_back({modelVbo.buffer, start, size});
+			bIndices.push_back(bIdx);
+			return bIdx;
+		};
+
+		const auto ublock = [&](std::vector<uint8_t>& src, VkDeviceSize start, VkDeviceSize& off) {
+			const uint32_t at = static_cast<uint32_t>(off);
+
+			if (!src.empty()) {
+				transferCtx.ubytes(modelVbo.buffer, start + off, src.data(), src.size());
+				off += (src.size() + 3) & ~3uz;
+				std::vector<uint8_t>{}.swap(src);
+			}
+
+			return at;
+		};
+
+		const uint32_t idxIdx = tslot(istart, ibytes);
+		const uint32_t morIdx = tslot(mstart, mbytes);
 
 		for (auto& mesh : staging.meshes) {
 			for (auto& prim : mesh.primitives) {
@@ -972,31 +1028,16 @@ namespace model_manager {
 					currentBufferOffset += alignedSize;
 				}
 
-				prim.meta.indexByteOffset = static_cast<uint32_t>(localRawIndices.size());
-
-				if (!prim.indexBytes.empty()) {
-					uint32_t rawSize = prim.indexBytes.size();
-					uint32_t paddedSize = (rawSize + 3) & ~3;
-
-					size_t oldSize = localRawIndices.size();
-					localRawIndices.resize(oldSize + paddedSize, 0);
-					std::memcpy(localRawIndices.data() + oldSize, prim.indexBytes.data(), rawSize);
-					std::vector<uint8_t>{}.swap(prim.indexBytes);
-				}
-
-				if (!prim.morphBytes.empty()) {
-					prim.meta.morphDeltaIdx = static_cast<uint32_t>(localMorphBytes.size());
-					localMorphBytes.insert(localMorphBytes.end(), prim.morphBytes.begin(), prim.morphBytes.end());
-					std::vector<uint8_t>{}.swap(prim.morphBytes);
-				} else {
-					prim.meta.morphDeltaIdx = 0xFFFFFFFF;
-				}
+				prim.meta.idxIdx = idxIdx;
+				prim.meta.morIdx = morIdx;
+				prim.meta.indexByteOffset = ublock(prim.indexBytes, istart, ioff);
+				prim.meta.morphDeltaIdx = prim.morphBytes.empty() ? 0xFFFFFFFF : ublock(prim.morphBytes, mstart, moff);
 
 				finalPrimitives.push_back(prim.meta);
 			}
 		}
 
-		if (staging.strictAlignedTotalBytes > 0)
+		if (tbytes > 0)
 			staging.buffersToAcquire.push_back(modelVbo.buffer);
 
 		std::vector<VkDescriptorBufferInfo> animBufferInfos;
@@ -1104,43 +1145,32 @@ namespace model_manager {
 			vkUpdateDescriptorSets(mvkobjs.vkdevice.device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
 		}
 
+		glm::vec3 modelMin(std::numeric_limits<float>::max());
+		glm::vec3 modelMax(std::numeric_limits<float>::lowest());
+
+		for (const auto& meta : finalPrimitives) {
+			glm::vec3 primMin(meta.aabbMinX, meta.aabbMinY, meta.aabbMinZ);
+			glm::vec3 primMax(meta.aabbMaxX, meta.aabbMaxY, meta.aabbMaxZ);
+			modelMin = glm::min(modelMin, primMin);
+			modelMax = glm::max(modelMax, primMax);
+		}
+
+		if (totalPrimitiveCount == 0) {
+			modelMin = glm::vec3(0.0f);
+			modelMax = glm::vec3(0.0f);
+		}
+
+		ModelMetadata newModel{};
+		newModel.primitiveCount = totalPrimitiveCount;
+		newModel.setAABB(modelMin, modelMax);
+
 		uint32_t assignedModelID = 0;
 		{
 			std::lock_guard<std::mutex> lock(g_assets.registryMutex);
 			assignedModelID = static_cast<uint32_t>(g_assets.models.size());
-
-			uint32_t globalByteOffset = static_cast<uint32_t>(g_assets.globalRawIndices.size());
-			uint32_t globalMorphOffset = static_cast<uint32_t>(g_assets.globalMorphBytes.size());
-
-			glm::vec3 modelMin(std::numeric_limits<float>::max());
-			glm::vec3 modelMax(std::numeric_limits<float>::lowest());
-
-			for (auto& meta : finalPrimitives) {
-				glm::vec3 primMin(meta.aabbMinX, meta.aabbMinY, meta.aabbMinZ);
-				glm::vec3 primMax(meta.aabbMaxX, meta.aabbMaxY, meta.aabbMaxZ);
-				modelMin = glm::min(modelMin, primMin);
-				modelMax = glm::max(modelMax, primMax);
-
-				meta.indexByteOffset += globalByteOffset;
-				if (meta.morphDeltaIdx != 0xFFFFFFFF) {
-					meta.morphDeltaIdx += globalMorphOffset;
-				}
-				g_assets.primitives.push_back(meta);
-			}
-
-			if (totalPrimitiveCount == 0) {
-				modelMin = glm::vec3(0.0f);
-				modelMax = glm::vec3(0.0f);
-			}
-
-			ModelMetadata newModel{};
-			newModel.firstPrimitiveIndex = static_cast<uint32_t>(g_assets.primitives.size() - totalPrimitiveCount);
-			newModel.primitiveCount = totalPrimitiveCount;
-			newModel.setAABB(modelMin, modelMax);
-
+			newModel.firstPrimitiveIndex = static_cast<uint32_t>(g_assets.primitives.size());
+			g_assets.primitives.append_range(finalPrimitives);
 			g_assets.models.push_back(newModel);
-			g_assets.globalRawIndices.insert(g_assets.globalRawIndices.end(), localRawIndices.begin(), localRawIndices.end());
-			g_assets.globalMorphBytes.insert(g_assets.globalMorphBytes.end(), localMorphBytes.begin(), localMorphBytes.end());
 		}
 
 		std::vector<uint32_t> committedHandles;

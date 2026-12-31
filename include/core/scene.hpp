@@ -64,6 +64,8 @@ struct PrimitiveMetadata {
 	float aabbMaxY = 0.0f;
 	float aabbMaxZ = 0.0f;
 	uint32_t morphBase = 0;
+	uint32_t idxIdx = 0xFFFFFFFF;
+	uint32_t morIdx = 0xFFFFFFFF;
 	void setAABB(glm::vec3 min, glm::vec3 max) {
 		aabbMinX = min.x;
 		aabbMinY = min.y;
@@ -73,6 +75,7 @@ struct PrimitiveMetadata {
 		aabbMaxZ = max.z;
 	}
 };
+static_assert(sizeof(PrimitiveMetadata) == 100, "mirrored in red.slang, field for field");
 
 struct ModelMetadata {
 	uint32_t firstPrimitiveIndex;
@@ -95,10 +98,10 @@ struct ModelMetadata {
 
 // The Global Asset Database (Static Data)
 struct AssetRegistry {
-	std::vector<uint8_t> globalRawIndices;
+	static constexpr uint32_t MAXPRIMS = 65536;
+
 	std::vector<PrimitiveMetadata> primitives;
 	std::vector<ModelMetadata> models;
-	std::vector<uint8_t> globalMorphBytes;
 	std::mutex registryMutex;
 	std::atomic<bool> requiresUpload{false};
 

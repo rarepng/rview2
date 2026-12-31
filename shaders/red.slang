@@ -22,8 +22,6 @@ RWStructuredBuffer<GPUInstanceData> instanceData[];
 [[vk::binding(8, 0)]]
 RWStructuredBuffer<VkDrawIndexedIndirectCommand> indirectIDXCommands[];
 
-[[vk::binding(12, 0)]]
-ByteAddressBuffer rawIndexBuffer;
 [[vk::binding(13, 0)]]
 StructuredBuffer<PrimitiveMetadata> primitiveRegistry;
 [[vk::binding(14, 0)]]
@@ -32,8 +30,6 @@ StructuredBuffer<ModelMetadata> modelRegistry;
 RWStructuredBuffer<VkDrawIndirectCommand> indirectCommands[];
 [[vk::binding(16, 0)]]
 RWStructuredBuffer<uint> indirectDrawCount;
-[[vk::binding(17, 0)]]
-ByteAddressBuffer morphDeltas;
 [[vk::binding(18, 0)]]
 StructuredBuffer<float> morphWeights[];
 [[vk::binding(19, 0)]]
@@ -164,6 +160,8 @@ struct PrimitiveMetadata {
   float aabbMaxY;
   float aabbMaxZ;
   uint morphBase;
+  uint idxIdx;
+  uint morIdx;
   float3 GetMin() { return float3(aabbMinX, aabbMinY, aabbMinZ); }
   float3 GetMax() { return float3(aabbMaxX, aabbMaxY, aabbMaxZ); }
 };
@@ -420,13 +418,13 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
   if (prim.indexType < 3) {
     if (prim.indexType == 0) {
       vertexIndex =
-          rawIndexBuffer.Load<uint8_t>(prim.indexByteOffset + vertexID);
+          vertexBuffers[prim.idxIdx].Load<uint8_t>(prim.indexByteOffset + vertexID);
     } else if (prim.indexType == 1) {
       vertexIndex =
-          rawIndexBuffer.Load<uint16_t>(prim.indexByteOffset + (vertexID * 2));
+          vertexBuffers[prim.idxIdx].Load<uint16_t>(prim.indexByteOffset + (vertexID * 2));
     } else if (prim.indexType == 2) {
       vertexIndex =
-          rawIndexBuffer.Load<uint>(prim.indexByteOffset + (vertexID * 4));
+          vertexBuffers[prim.idxIdx].Load<uint>(prim.indexByteOffset + (vertexID * 4));
     }
   }
   // safest but slowest
@@ -555,14 +553,14 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
                           (vertexIndex * bytesPerComponent * 3);
 
         if (prim.morphFormat == 2) {
-          morphPosDelta += LoadInt8Vec3(posOffset) * weight;
-          morphNormDelta += LoadInt8Vec3(normOffset) * weight;
+          morphPosDelta += LoadInt8Vec3(prim.morIdx, posOffset) * weight;
+          morphNormDelta += LoadInt8Vec3(prim.morIdx, normOffset) * weight;
         } else if (prim.morphFormat == 1) {
-          morphPosDelta += LoadInt16Vec3(posOffset) * weight;
-          morphNormDelta += LoadInt16Vec3(normOffset) * weight;
+          morphPosDelta += LoadInt16Vec3(prim.morIdx, posOffset) * weight;
+          morphNormDelta += LoadInt16Vec3(prim.morIdx, normOffset) * weight;
         } else {
-          morphPosDelta += LoadFloatVec3(posOffset) * weight;
-          morphNormDelta += LoadFloatVec3(normOffset) * weight;
+          morphPosDelta += LoadFloatVec3(prim.morIdx, posOffset) * weight;
+          morphNormDelta += LoadFloatVec3(prim.morIdx, normOffset) * weight;
         }
       }
     }
@@ -969,13 +967,13 @@ void cxmain(uint3 threadID: SV_DispatchThreadID) {
 
 //   return max(float3(x, y, z) / 32767.0, -1.0);
 // }
-float3 LoadFloatVec3(uint offset) {
+float3 LoadFloatVec3(uint buf, uint offset) {
   uint aligned = offset & ~3;
   uint localOffset = offset & 3;
   if (localOffset == 0)
-    return asfloat(morphDeltas.Load3(aligned));
+    return asfloat(vertexBuffers[buf].Load3(aligned));
 
-  uint4 w = morphDeltas.Load4(aligned);
+  uint4 w = vertexBuffers[buf].Load4(aligned);
   uint shift = localOffset * 8;
   uint invShift = 32 - shift;
   uint xBits = (w.x >> shift) | (w.y << invShift);
@@ -984,10 +982,10 @@ float3 LoadFloatVec3(uint offset) {
   return asfloat(uint3(xBits, yBits, zBits));
 }
 
-float3 LoadInt8Vec3(uint offset) {
+float3 LoadInt8Vec3(uint buf, uint offset) {
   uint aligned = offset & ~3;
   uint shift = (offset & 3) * 8;
-  uint2 w = morphDeltas.Load2(aligned);
+  uint2 w = vertexBuffers[buf].Load2(aligned);
 
   uint packedData;
   if (shift == 0)
@@ -1002,10 +1000,10 @@ float3 LoadInt8Vec3(uint offset) {
   return max(float3(bit_cast<int8_t4>(packedData).xyz) / 127.0, -1.0);
 }
 
-float3 LoadInt16Vec3(uint offset) {
+float3 LoadInt16Vec3(uint buf, uint offset) {
   uint aligned = offset & ~3;
   uint shift = (offset & 3) * 8;
-  uint3 w = morphDeltas.Load3(aligned);
+  uint3 w = vertexBuffers[buf].Load3(aligned);
 
   uint2 packed16;
   if (shift == 0) {

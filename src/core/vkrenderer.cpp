@@ -400,6 +400,9 @@ bool vkrenderer::init(rvkbucket& mvkobjs) {
 	if (!playout::init_bindless(mvkobjs))
 		return false;
 
+	if (!iregs(mvkobjs))
+		return false;
+
 	if (!initglobalmats(mvkobjs))
 		return false;
 
@@ -1451,6 +1454,28 @@ glm::vec3 vkrenderer::navmeshnormal(float x, float z) {
 	return glm::vec3{0.0f, 1.0f, 0.0f};
 }
 
+bool vkrenderer::iregs(rdev& mvkobjs) {
+	constexpr uint32_t cap = AssetRegistry::MAXPRIMS;
+	constexpr VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+
+	g_assets.primitives.reserve(cap);
+	g_assets.models.reserve(cap);
+	model_manager::g_cpuModels.reserve(4096);
+
+	if (!vkvbo::init(mvkobjs.alloc, rview::core::g_primitiveRegistrySSBO, cap * sizeof(PrimitiveMetadata), usage))
+		return false;
+
+	if (!vkvbo::init(mvkobjs.alloc, rview::core::g_modelRegistrySSBO, cap * sizeof(ModelMetadata), usage))
+		return false;
+
+	rview::core::g_primCapacity = cap;
+	rview::core::g_modelCapacity = cap;
+
+	playout::update_asset_descriptors(mvkobjs);
+
+	return true;
+}
+
 void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rdev& mvkobjs) {
 	if (!g_assets.requiresUpload.load(std::memory_order_acquire))
 		return;
@@ -1464,44 +1489,17 @@ void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rdev& mvkobjs) {
 	g_assets.requiresUpload.store(false, std::memory_order_release);
 
 	StagingBelt& belt = mvkobjs.sbelts[rview::core::currentFrame];
-	std::array<VkBufferMemoryBarrier2, 4> barriers;
+	std::array<VkBufferMemoryBarrier2, 2> barriers;
 	uint32_t nbars = 0;
-	bool descriptors_need_update = false;
 
-	const auto gup = [&](const auto& src, GpuBuffer& dst, uint32_t& cap, uint32_t& off, uint32_t slack, bool go = true) {
+	const auto gup = [&](const auto& src, const GpuBuffer& dst, uint32_t& off) {
 		constexpr VkDeviceSize esize = sizeof(src[0]);
 		const uint32_t count = static_cast<uint32_t>(src.size());
 
 		if (off >= count)
 			return true;
 
-		const bool grow = count > cap;
-
-		if (grow) {
-			const uint32_t ncap = std::max(cap * 2, count + slack);
-			GpuBuffer nbuf;
-			vkvbo::init(mvkobjs.alloc,
-						nbuf,
-						ncap * esize,
-						VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-
-			if (dst.buffer != VK_NULL_HANDLE) {
-				if (off > 0) {
-					const VkBufferCopy copyRegion{0, 0, off * esize};
-					vkCmdCopyBuffer(cmd, dst.buffer, nbuf.buffer, 1, &copyRegion);
-				}
-
-				vkrenderer::CondemnedAsset dead;
-				dead.vbo = dst;
-				vkrenderer::g_asset_death_row.push_back(std::move(dead));
-			}
-
-			dst = nbuf;
-			cap = ncap;
-			descriptors_need_update = true;
-		}
-
-		const VkDeviceSize n = go ? std::min<VkDeviceSize>(count - off, belt.room() / esize) : 0;
+		const VkDeviceSize n = std::min<VkDeviceSize>(count - off, belt.room() / esize);
 
 		if (n > 0) {
 			const VkDeviceSize bytes = n * esize;
@@ -1512,9 +1510,7 @@ void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rdev& mvkobjs) {
 			const VkBufferCopy tailRegion{beltOffset, off * esize, bytes};
 			vkCmdCopyBuffer(cmd, belt.buffer, dst.buffer, 1, &tailRegion);
 			off += static_cast<uint32_t>(n);
-		}
 
-		if (grow || n > 0) {
 			VkBufferMemoryBarrier2 b{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
 			b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 			b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -1531,22 +1527,14 @@ void vkrenderer::sync_assets_to_gpu(VkCommandBuffer cmd, rdev& mvkobjs) {
 		return off == count;
 	};
 
-	bool done =
-		gup(g_assets.globalRawIndices, rview::core::g_rawIndexSSBO, rview::core::g_rawIndexCapacity, rview::core::g_rawIndexOffset, 1024 * 1024 * 16);
-	done &= gup(g_assets.globalMorphBytes, g_morphDeltaSSBO, g_morphDeltaCapacity, g_morphDeltaOffset, 1024 * 1024 * 8);
-	done &= gup(g_assets.primitives, rview::core::g_primitiveRegistrySSBO, rview::core::g_primCapacity, rview::core::g_primOffset, 10000);
-	gup(g_assets.models, rview::core::g_modelRegistrySSBO, rview::core::g_modelCapacity, rview::core::g_modelOffset, 2000, done);
+	if (gup(g_assets.primitives, rview::core::g_primitiveRegistrySSBO, rview::core::g_primOffset))
+		gup(g_assets.models, rview::core::g_modelRegistrySSBO, rview::core::g_modelOffset);
 
 	if (nbars > 0) {
 		VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
 		dep.bufferMemoryBarrierCount = nbars;
 		dep.pBufferMemoryBarriers = barriers.data();
 		vkCmdPipelineBarrier2(cmd, &dep);
-	}
-
-	if (descriptors_need_update) {
-		vkDeviceWaitIdle(mvkobjs.vkdevice.device);
-		playout::update_asset_descriptors(mvkobjs);
 	}
 }
 template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {

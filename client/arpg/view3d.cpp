@@ -52,8 +52,6 @@ namespace {
 		uint32_t poolHandle = model_manager::FALLBACK_POOL_HANDLE;
 		uint32_t reqModelCount = 0;
 		uint32_t reqPrimCount = 0;
-		uint32_t reqRawIndexBytes = 0;
-		uint32_t reqMorphBytes = 0;
 		bool committed = false;
 		bool gpuReady = false;
 	};
@@ -212,8 +210,6 @@ namespace {
 		}
 
 		ModelMetadata meta{};
-		uint32_t reqRawIndexBytes = 0;
-		uint32_t reqMorphBytes = 0;
 		uint32_t maxTargetCount = 0;
 		bool validMeta = false;
 		{
@@ -227,18 +223,8 @@ namespace {
 						break;
 					}
 					const PrimitiveMetadata& prim = g_assets.primitives[primIdx];
-					if (prim.indexType < 3 && prim.indexCount > 0) {
-						const uint32_t elemBytes = (prim.indexType == 0) ? 1u : (prim.indexType == 1 ? 2u : 4u);
-						const uint32_t primEnd = prim.indexByteOffset + align_up_4(prim.indexCount * elemBytes);
-						reqRawIndexBytes = std::max(reqRawIndexBytes, primEnd);
-					}
 					if (prim.targetCount > 0) {
 						maxTargetCount = std::max(maxTargetCount, prim.targetCount);
-						if (prim.morphDeltaIdx != 0xFFFFFFFF) {
-							const uint32_t compBytes = (prim.morphFormat == 2) ? 1u : (prim.morphFormat == 1 ? 2u : 4u);
-							const uint32_t morphBytes = prim.targetCount * prim.vertexCount * compBytes * 3u * 2u;
-							reqMorphBytes = std::max(reqMorphBytes, prim.morphDeltaIdx + morphBytes);
-						}
 					}
 				}
 			}
@@ -258,8 +244,6 @@ namespace {
 		asset.poolHandle = (poolHandle != 0xFFFFFFFF) ? poolHandle : model_manager::FALLBACK_POOL_HANDLE;
 		asset.reqModelCount = modelID + 1;
 		asset.reqPrimCount = meta.firstPrimitiveIndex + meta.primitiveCount;
-		asset.reqRawIndexBytes = reqRawIndexBytes;
-		asset.reqMorphBytes = reqMorphBytes;
 		asset.committed = true;
 		asset.gpuReady = false;
 
@@ -299,8 +283,7 @@ namespace {
 			if (!asset.committed || asset.gpuReady) {
 				continue;
 			}
-			if (rview::core::g_modelOffset < asset.reqModelCount || rview::core::g_primOffset < asset.reqPrimCount ||
-				rview::core::g_rawIndexOffset < asset.reqRawIndexBytes || g_morphDeltaOffset < asset.reqMorphBytes) {
+			if (rview::core::g_modelOffset < asset.reqModelCount || rview::core::g_primOffset < asset.reqPrimCount) {
 				continue;
 			}
 			asset.gpuReady = true;

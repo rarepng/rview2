@@ -125,6 +125,7 @@ namespace vkrenderer {
 	inline std::atomic<bool> m_requiresUpload{false};
 
 	bool imorphs(rdev& mvkobjs);
+	bool iregs(rdev& mvkobjs);
 
 	void sync_assets_to_gpu(VkCommandBuffer cmd, rdev& mvkobjs);
 	bool ges();
