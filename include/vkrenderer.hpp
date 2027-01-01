@@ -200,5 +200,7 @@ namespace vkrenderer {
 
 	inline std::vector<KillPayload> g_kill_queue;
 	inline std::vector<CondemnedAsset> g_asset_death_row;
+	inline std::vector<CondemnedAsset> g_asset_graves;
+	inline std::atomic<bool> g_burying{false};
 
 };

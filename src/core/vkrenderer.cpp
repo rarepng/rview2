@@ -635,6 +635,23 @@ static bool ginstances(VmaAllocator alloc, VkDevice dev, uint32_t f, uint32_t co
 	return true;
 }
 
+static void bury(rvkbucket& objs) noexcept {
+	for (auto& dead : vkrenderer::g_asset_graves) {
+		rays::sfree(objs, dead.as, dead.asbuf);
+
+		if (dead.vbo.buffer != VK_NULL_HANDLE)
+			vmaDestroyBuffer(objs.alloc, dead.vbo.buffer, dead.vbo.alloc);
+
+		for (auto& tex : dead.textures) {
+			vmaDestroyImage(objs.alloc, tex.img, tex.alloc);
+			vkDestroyImageView(objs.vkdevice.device, tex.imgview, nullptr);
+		}
+	}
+
+	vkrenderer::g_asset_graves.clear();
+	vkrenderer::g_burying.store(false, std::memory_order_release);
+}
+
 uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_frame, bool want) {
 	const uint32_t f = rview::core::currentFrame;
 	const uint32_t active_instances = g_scene.entity_count.load(std::memory_order_relaxed);
@@ -720,13 +737,25 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 		if constexpr (on) {
 			auto& r = model_manager::g_registry;
 
-			if (r.morph_weight_counts[i] != 0) {
-				const uint32_t at = r.dense_to_sparse[i];
-				k = {.model = id, .own = (r.generations[at] << 20) | at};
+			const uint32_t nw = r.morph_weight_counts[i];
+			bool own = false;
+
+			if (nw != 0) {
+				const float* const w = r.flat_morph_weights.data() + r.morph_weight_offsets[i];
+				own = (std::ranges::fold_left(w, w + nw, 0u, [](uint32_t a, float b) { return a | std::bit_cast<uint32_t>(b); }) << 1) != 0;
 			}
 
-			if (hasSkin || k.own != poses::NONE)
-				e.flags |= poses::show(r.shown[i].place, k, n) << EPOSE;
+			if (hasSkin || own) {
+				const uint32_t at = r.dense_to_sparse[i];
+				const uint32_t who = (r.generations[at] << 20) | at;
+				uint32_t& place = r.shown[i].place;
+
+				if (own)
+					k = {.model = id, .own = who};
+
+				poses::show(place, k, who, e.position, e.scale, n);
+				e.flags |= place << EPOSE;
+			}
 		}
 
 		gpuEntities[n++] = e;
@@ -1120,6 +1149,7 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 	poses::clean();
 	rays::sclean(mvkobjs);
 	rays::tclean(mvkobjs);
+	bury(mvkobjs);
 
 	for (auto& dead : g_asset_death_row) {
 		rays::sfree(mvkobjs, dead.as, dead.asbuf);
@@ -1859,8 +1889,9 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	static constexpr uint32_t MAXDEAD = 16;
+	const bool burying = g_burying.load(std::memory_order_acquire);
 
-	for (int i = (int)g_asset_death_row.size() - 1, left = MAXDEAD; i >= 0; --i) {
+	for (int i = (int)g_asset_death_row.size() - 1, left = burying ? 0 : MAXDEAD; i >= 0; --i) {
 		auto& dead = g_asset_death_row[i];
 
 		if (dead.framesRemaining == 0) {
@@ -1868,32 +1899,23 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 				continue;
 
 			--left;
-			rays::sfree(mvkobjs, dead.as, dead.asbuf);
-
-			if (dead.vbo.buffer != VK_NULL_HANDLE) {
-				vmaDestroyBuffer(mvkobjs.alloc, dead.vbo.buffer, dead.vbo.alloc);
-			}
 
 			if (dead.bindlessID != 0xFFFFFFFF) {
 				std::lock_guard<std::mutex> lock(rview::core::global_buffers.mtx);
 				rview::core::global_buffers.free_slots.push(dead.bindlessID);
 			}
 
-			for (auto& tex : dead.textures) {
-				vmaDestroyImage(mvkobjs.alloc, tex.img, tex.alloc);
-				vkDestroyImageView(mvkobjs.vkdevice.device, tex.imgview, nullptr);
-			}
-
-			if (!dead.textures.empty()) {
-				auto* deadTextures = new std::vector<texdata>(std::move(dead.textures));
-				greaper.enqueue([deadTextures]() noexcept { delete deadTextures; });
-			}
-
+			g_asset_graves.push_back(std::move(dead));
 			g_asset_death_row[i] = std::move(g_asset_death_row.back());
 			g_asset_death_row.pop_back();
 		} else {
 			dead.framesRemaining--;
 		}
+	}
+
+	if (!burying && !g_asset_graves.empty()) {
+		g_burying.store(true, std::memory_order_relaxed);
+		gjobs.enqueue([&mvkobjs]() noexcept { bury(mvkobjs); });
 	}
 
 	gm.stage(mstage::kills);
@@ -2184,7 +2206,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const bool wantskin = sw.avatars || wantdepth;
 	const VkPipeline skinp = wantskin ? pline::pget(mvkobjs, playout::skpline, playout::mkskin) : VK_NULL_HANDLE;
 	poses::bufs* const pbufs = wantskin ? poses::get(mvkobjs) : nullptr;
-	poses::open(skinp != VK_NULL_HANDLE ? pbufs : nullptr);
+	poses::open(skinp != VK_NULL_HANDLE ? pbufs : nullptr, persviewproj[1] * persviewproj[0], rview::core::camwpos);
 	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame, wantskin);
 	poses::close(mvkobjs.alloc);
 	model_manager::psweep();
@@ -2249,7 +2271,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const bool mready = rready && dready && litp != VK_NULL_HANDLE && maskp != VK_NULL_HANDLE && mask != nullptr;
 
 	const bool bends = poses::g_nlist != 0;
-	const VkDeviceAddress paddr = bends ? pbufs->lists[rview::core::currentFrame].address : 0;
+	const VkDeviceAddress paddr = bends ? pbufs->lists[rview::core::currentFrame].address + poses::STARTS : 0;
 	const VkDeviceAddress saddr = bends ? pbufs->skins.address : 0;
 	const rneed sneed = bends ? rneed{rres::skins, ruse::vread} : rneed{rres::insts, ruse::vread};
 
@@ -2339,7 +2361,8 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			vkpushconstants pc{};
 			pc.stride = ninst;
 			pc.frameIndex = rview::core::currentFrame;
-			pc.poses = paddr;
+			pc.nposes = poses::g_nlist;
+			pc.starts = paddr;
 			vkCmdPushConstants(c,
 							   rview::core::globalPipelineLayout,
 							   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,

@@ -482,10 +482,10 @@ void cxmain(uint3 threadID: SV_DispatchThreadID) {
     0.0,           0.0,           0.0,           1.0
   };
 
-  uint slot = state.flags >> EPOSE;
+  uint place = state.flags >> EPOSE;
   uint posed = NOPOSE;
-  if (slot != 0)
-    posed = pc.poses[slot - 1].block * SKINBLOCK;
+  if (place != 0 && pc.nposes != 0)
+    posed = pc.starts[place];
 
   instanceData[pc.frameIndex][instanceID].worldTransform = worldTransform;
   instanceData[pc.frameIndex][instanceID].normalTransform = normalTransform;

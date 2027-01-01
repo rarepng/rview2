@@ -58,7 +58,7 @@ struct aname {
 	const char* unit;
 };
 inline constexpr aname anames[] = {{"posekeep", &aknobs::posekeep, 0, 60'000, "%u ms"},
-								   {"skinmb", &aknobs::skinmb, 1, 4'000, "%u MB"}};
+								   {"skinmb", &aknobs::skinmb, 0, 4'000, "%u MB"}};
 
 struct acount {
 	uint32_t ninst = 0;
@@ -67,6 +67,8 @@ struct acount {
 	uint32_t nblocks = 0;
 	uint32_t nslots = 0;
 	uint32_t mb = 0;
+	uint32_t nseen = 0;
+	uint32_t nfull = 0;
 };
 inline acount g_acount{};
 
@@ -209,8 +211,9 @@ inline void swui() noexcept {
 			for (const aname& a : anames)
 				ImGui::SliderScalar(a.name, ImGuiDataType_U32, &(g_aknobs.*a.at), &a.least, &a.most, a.unit, ImGuiSliderFlags_AlwaysClamp);
 
-			ImGui::Text("%u instances bend, %u poses, %u places, %.1f MB", g_acount.ninst, g_acount.nposes, g_acount.nplaces, g_acount.nblocks / 1024.0);
-			ImGui::Text("%u of %u poses have room in %u MB", g_acount.nslots, g_acount.nposes, g_acount.mb);
+			ImGui::Text("%u instances bend, %u poses, %u places", g_acount.ninst, g_acount.nposes, g_acount.nplaces);
+			ImGui::Text("%u poses are seen, %.1f MB", g_acount.nseen, g_acount.nblocks / 1024.0);
+			ImGui::Text("%u have room, %.1f of %u MB", g_acount.nslots, g_acount.nfull / 1024.0, g_acount.mb);
 		}
 	}
 
