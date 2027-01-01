@@ -1014,6 +1014,7 @@ namespace model_manager {
 		VkDeviceSize currentBufferOffset = 0;
 		VkDeviceSize ioff = 0;
 		VkDeviceSize moff = 0;
+		uint32_t vblocks = 0;
 
 		std::vector<VkDescriptorBufferInfo> bufferInfos;
 		std::vector<uint32_t> bIndices;
@@ -1056,6 +1057,8 @@ namespace model_manager {
 
 				const uint32_t vstart = static_cast<uint32_t>(currentBufferOffset);
 				prim.meta.vertexCount = static_cast<uint32_t>(prim.vertexBytes[0].size() / (3 * sizeof(float)));
+				prim.meta.vfirst = vblocks * SKINBLOCK;
+				vblocks += (prim.meta.vertexCount + SKINBLOCK - 1) / SKINBLOCK;
 
 				for (int slot = 0; slot < 6; ++slot) {
 					if (prim.vertexBytes[slot].empty())

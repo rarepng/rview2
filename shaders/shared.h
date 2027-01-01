@@ -119,6 +119,7 @@ struct PrimitiveMetadata {
 	uint32_t morphBase SDEF(0);
 	uint32_t idxIdx SDEF(0xFFFFFFFF);
 	uint32_t morIdx SDEF(0xFFFFFFFF);
+	uint32_t vfirst SDEF(0);
 #ifdef __cplusplus
 	void setAABB(svec3 min, svec3 max) {
 		aabbMinX = min.x;
@@ -212,6 +213,7 @@ SCONST uint32_t VIEWNORMAL = 3;
 SCONST uint32_t VIEWLIFT = 4;
 SCONST uint32_t VIEWMASK = 5;
 SCONST uint32_t LITMASK = 1;
+SCONST uint32_t SKINBLOCK = 64;
 
 #ifdef __cplusplus
 static_assert(sizeof(MaterialData) == 128 && offsetof(MaterialData, normalScale) == 60 && offsetof(MaterialData, sheenRoughnessFactor) == 92);
@@ -219,7 +221,7 @@ static_assert(sizeof(GPUInstanceData) == 160 && offsetof(GPUInstanceData, tint) 
 static_assert(sizeof(GPUEntityState) == 64 && offsetof(GPUEntityState, tint) == 12 && offsetof(GPUEntityState, rotation) == 16 &&
 			  offsetof(GPUEntityState, flags) == 44);
 static_assert(sizeof(DualQuatScale) == 48);
-static_assert(sizeof(PrimitiveMetadata) == 100);
+static_assert(sizeof(PrimitiveMetadata) == 104);
 static_assert(sizeof(ModelMetadata) == 32);
 static_assert(sizeof(cams) == 752 && offsetof(cams, camPos) == 128 && offsetof(cams, invrel) == 144 && offsetof(cams, screen) == 208 &&
 			  offsetof(cams, edir) == 224 && offsetof(cams, ecol) == 480 && offsetof(cams, eamount) == 736);

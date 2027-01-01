@@ -29,6 +29,7 @@
 #include <rend/top.hpp>
 #include <rend/structs.hpp>
 #include <rend/switches.hpp>
+#include <rend/poses.hpp>
 
 // i ccba
 inline void jdump() noexcept {
@@ -634,7 +635,7 @@ static bool ginstances(VmaAllocator alloc, VkDevice dev, uint32_t f, uint32_t co
 	return true;
 }
 
-uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_frame) {
+uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_frame, bool want) {
 	const uint32_t f = rview::core::currentFrame;
 	const uint32_t active_instances = g_scene.entity_count.load(std::memory_order_relaxed);
 	const GpuBuffer& states = rview::core::globalEntityStateBuffers[f];
@@ -649,7 +650,7 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 	uint32_t n = 0;
 
 	// g_scene.tints[0] = 0xFF0000FFu; // dbg
-	model_manager::g_registry.eachvis([&](uint32_t i) {
+	const auto put = [&](uint32_t i, auto on) {
 		const uint32_t id = g_scene.modelIDs[i];
 
 		if (id >= rview::core::g_modelOffset)
@@ -666,6 +667,7 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 
 		uint32_t poolHandle = g_scene.poolHandles[i];
 		bool hasSkin = id < skinned.size() && skinned[id];
+		poses::pkey k{.model = id};
 
 		if (!hasSkin) {
 			e.isSkinned = 0;
@@ -685,9 +687,10 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 			if (oncard || !baked) {
 				e.isSkinned = oncard ? 2 | (model_manager::pslot(*pool) << 16) : 1;
 				e.jointOffset = oncard ? pool->currentFrameIndex[read_frame] * pool->jointCount : pool->globalJointOffset;
+				k.pool = poolHandle;
 
 				if (s.pool != poolHandle || s.model != id || s.off != 0xFFFFFFFF)
-					s = {poolHandle, id, 0xFFFFFFFF};
+					s = {poolHandle, id, 0xFFFFFFFF, s.place};
 			} else {
 				e.isSkinned = 1;
 				e.jointOffset = model_manager::UNIVERSAL_SAFE_JOINT_OFFSET;
@@ -704,15 +707,35 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 
 						e.isSkinned = 2 | (slot << 16);
 						e.jointOffset = s.off;
+						k.pool = s.pool;
+						k.off = s.off;
 					} else if ((old->pipelineFlags & model_manager::ANIM_FLAG_GPU_BAKED) == 0) {
 						e.jointOffset = old->globalJointOffset;
+						k.pool = s.pool;
 					}
 				}
 			}
 		}
 
+		if constexpr (on) {
+			auto& r = model_manager::g_registry;
+
+			if (r.morph_weight_counts[i] != 0) {
+				const uint32_t at = r.dense_to_sparse[i];
+				k = {.model = id, .own = (r.generations[at] << 20) | at};
+			}
+
+			if (hasSkin || k.own != poses::NONE)
+				poses::show(r.shown[i].place, k);
+		}
+
 		gpuEntities[n++] = e;
-	});
+	};
+
+	if (want)
+		model_manager::g_registry.eachvis([&](uint32_t i) { put(i, std::cw<true>); });
+	else
+		model_manager::g_registry.eachvis([&](uint32_t i) { put(i, std::cw<false>); });
 
 	if (n == 0)
 		return 0;
@@ -2153,9 +2176,11 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	gm.stage(mstage::instances);
-	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame);
+	poses::open();
+	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame, sw.avatars);
 	model_manager::psweep();
 	isweep();
+	poses::sweep();
 	model_manager::pflush(mvkobjs);
 	const bool shadows = rays::on && sw.light && sw.shadows && sl.amount > 0.0f && g_env.n > 0;
 	const bool traced = shadows || (rays::on && sw.view == pview::rays);

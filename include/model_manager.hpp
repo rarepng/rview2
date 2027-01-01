@@ -827,6 +827,7 @@ namespace model_manager {
 			uint32_t pool = INVALID_ANIM_POOL;
 			uint32_t model = 0xFFFFFFFF;
 			uint32_t off = 0xFFFFFFFF;
+			uint32_t place = 0;
 		};
 
 		alignas(64) std::array<pshown, MAX_ENTITIES> shown{};

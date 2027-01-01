@@ -132,7 +132,7 @@ namespace vkrenderer {
 	bool ibelts(rdev& mvkobjs);
 	bool initglobalmats(rdev& mvkobjs);
 	bool initglobalidrectUNINDEXED(rdev& mvkobjs);
-	uint32_t uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_frame);
+	uint32_t uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_frame, bool want);
 	bool create_obs_target(rvkbucket& mvkobjs);
 	bool init_obs_bridge(void* shared_handle, uint32_t width, uint32_t height, const uint8_t* device_luid);
 	// void cleanup_obs_bridge();

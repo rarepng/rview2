@@ -22,6 +22,7 @@ struct pswitch {
 	bool structs = false;
 	bool light = false;
 	bool shadows = false;
+	bool avatars = false;
 };
 inline pswitch g_switch{};
 inline uint64_t pickeep = 10'000;
@@ -37,7 +38,32 @@ struct sname {
 	bool pswitch::* on;
 	bool ray;
 };
-inline constexpr sname snames[] = {{"structures", &pswitch::structs, true}, {"light", &pswitch::light, false}, {"shadows", &pswitch::shadows, true}};
+inline constexpr sname snames[] = {{"structures", &pswitch::structs, true},
+								   {"light", &pswitch::light, false},
+								   {"shadows", &pswitch::shadows, true},
+								   {"avatars", &pswitch::avatars, false}};
+
+struct aknobs {
+	uint32_t posekeep = 1'000;
+};
+inline aknobs g_aknobs{};
+
+struct aname {
+	const char* name;
+	uint32_t aknobs::* at;
+	uint32_t least;
+	uint32_t most;
+	const char* unit;
+};
+inline constexpr aname anames[] = {{"posekeep", &aknobs::posekeep, 0, 60'000, "%u ms"}};
+
+struct acount {
+	uint32_t ninst = 0;
+	uint32_t nposes = 0;
+	uint32_t nplaces = 0;
+	uint32_t nblocks = 0;
+};
+inline acount g_acount{};
 
 inline void swargs(int argc, char** argv) noexcept {
 	for (int i = 1; i < argc; ++i) {
@@ -90,6 +116,21 @@ inline void swargs(int argc, char** argv) noexcept {
 			}
 
 			SDL_Log("%s: \"%.*s\" is no whole number from %u to 3600", arg.data(), static_cast<int>(num.size()), num.data(), least);
+			continue;
+		}
+
+		const auto knob = std::ranges::find_if(anames, [&](const aname& a) { return arg.starts_with("--") && arg.substr(2) == a.name; });
+
+		if (knob != std::end(anames)) {
+			const std::string_view num = ++i < argc ? argv[i] : "";
+			uint32_t n = 0;
+
+			if (const auto got = std::from_chars(num.begin(), num.end(), n); got && got.ptr == num.end() && n >= knob->least && n <= knob->most) {
+				g_aknobs.*knob->at = n;
+				continue;
+			}
+
+			SDL_Log("%s: \"%.*s\" is no whole number from %u to %u", arg.data(), static_cast<int>(num.size()), num.data(), knob->least, knob->most);
 			continue;
 		}
 
@@ -157,6 +198,13 @@ inline void swui() noexcept {
 			constexpr uint32_t one = 1;
 			ImGui::SliderFloat("amount", &g_light.amount, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			ImGui::SliderScalar("dirs", ImGuiDataType_U32, &g_light.dirs, &one, &ENVLIGHTS, nullptr, ImGuiSliderFlags_AlwaysClamp);
+		}
+
+		if (ImGui::CollapsingHeader("avatars##knobs")) {
+			for (const aname& a : anames)
+				ImGui::SliderScalar(a.name, ImGuiDataType_U32, &(g_aknobs.*a.at), &a.least, &a.most, a.unit, ImGuiSliderFlags_AlwaysClamp);
+
+			ImGui::Text("%u instances bend, %u poses, %u places, %.1f MB", g_acount.ninst, g_acount.nposes, g_acount.nplaces, g_acount.nblocks / 1024.0);
 		}
 	}
 
