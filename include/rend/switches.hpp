@@ -47,6 +47,9 @@ inline constexpr sname snames[] = {{"structures", &pswitch::structs, true},
 struct aknobs {
 	uint32_t posekeep = 1'000;
 	uint32_t skinmb = 256;
+	uint32_t reach = 10;
+	uint32_t structtris = 1'500;
+	uint32_t structmb = 256;
 };
 inline aknobs g_aknobs{};
 
@@ -58,7 +61,10 @@ struct aname {
 	const char* unit;
 };
 inline constexpr aname anames[] = {{"posekeep", &aknobs::posekeep, 0, 60'000, "%u ms"},
-								   {"skinmb", &aknobs::skinmb, 0, 4'000, "%u MB"}};
+								   {"skinmb", &aknobs::skinmb, 0, 4'000, "%u MB"},
+								   {"reach", &aknobs::reach, 0, 1'000, "%u m"},
+								   {"structtris", &aknobs::structtris, 0, 100'000, "%u k"},
+								   {"structmb", &aknobs::structmb, 0, 8'000, "%u MB"}};
 
 struct acount {
 	uint32_t ninst = 0;
@@ -69,6 +75,11 @@ struct acount {
 	uint32_t mb = 0;
 	uint32_t nseen = 0;
 	uint32_t nfull = 0;
+	uint32_t ncasts = 0;
+	uint32_t nbodies = 0;
+	uint32_t ntris = 0;
+	uint32_t nups = 0;
+	float bodymb = 0.0f;
 };
 inline acount g_acount{};
 
@@ -212,8 +223,15 @@ inline void swui() noexcept {
 				ImGui::SliderScalar(a.name, ImGuiDataType_U32, &(g_aknobs.*a.at), &a.least, &a.most, a.unit, ImGuiSliderFlags_AlwaysClamp);
 
 			ImGui::Text("%u instances bend, %u poses, %u places", g_acount.ninst, g_acount.nposes, g_acount.nplaces);
-			ImGui::Text("%u poses are seen, %.1f MB", g_acount.nseen, g_acount.nblocks / 1024.0);
+			ImGui::Text("%u poses are seen, %u more cast, %.1f MB", g_acount.nseen, g_acount.ncasts, g_acount.nblocks / 1024.0);
 			ImGui::Text("%u have room, %.1f of %u MB", g_acount.nslots, g_acount.nfull / 1024.0, g_acount.mb);
+			ImGui::Text("%u structures, %.1f of %u MB, %.0f of %u k triangles",
+						g_acount.nbodies,
+						g_acount.bodymb,
+						g_aknobs.structmb,
+						g_acount.ntris / 1000.0,
+						g_aknobs.structtris);
+			ImGui::Text("%.0f k triangles updated", g_acount.nups / 1000.0);
 		}
 	}
 

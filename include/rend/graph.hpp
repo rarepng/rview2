@@ -13,8 +13,8 @@
 #include <dbg/metrics.hpp>
 #include <tracy/Tracy.hpp>
 
-enum struct rres : uint8_t { colour, depth, draws, ndraws, insts, rows, top, normal, mask, skins, count };
-enum struct ruse : uint8_t { cread, cwrite, vread, pread, indirect, target, ztest, bread, bwrite, pray, cray, count };
+enum struct rres : uint8_t { colour, depth, draws, ndraws, insts, rows, top, normal, mask, skins, bodies, count };
+enum struct ruse : uint8_t { cread, cwrite, vread, pread, indirect, target, ztest, bread, bwrite, pray, cray, sread, count };
 
 struct rhow {
 	VkPipelineStageFlags2 stage;
@@ -44,6 +44,7 @@ inline constexpr rhow rhows[] = {
 	 true},
 	{VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR, VK_IMAGE_LAYOUT_UNDEFINED, false},
 	{VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR, VK_IMAGE_LAYOUT_UNDEFINED, false},
+	{VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR, VK_IMAGE_LAYOUT_UNDEFINED, false},
 };
 static_assert(std::size(rhows) == std::to_underlying(ruse::count));
 

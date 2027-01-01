@@ -49,7 +49,7 @@ enum struct mstage : uint8_t {
 enum struct mmark : uint8_t { mainentry, initdone, firstframe, firstmodel, allboot, quit, joined, cleaned, count };
 enum struct mstep : uint8_t { queued, started, bakebegin, bakeend, parsed, committed, pushed, ended, spawned, count };
 enum struct mbench : uint8_t { none, boot, quit, drop, count };
-enum struct mpass : uint8_t { skin, rows, top, cull, depth, mask, main, view, ui, last, count };
+enum struct mpass : uint8_t { skin, bodies, rows, top, cull, depth, mask, main, view, ui, last, count };
 
 // names for the report, in enum order
 inline constexpr const char* mphasename[] = {"loading", "steady"};
@@ -59,7 +59,7 @@ inline constexpr const char* mstagename[] = {"fence",  "setup",	   "acquire", "e
 inline constexpr const char* mmarkname[] = {"mainentry", "initdone", "firstframe", "firstmodel", "allboot", "quit", "joined", "cleaned"};
 inline constexpr const char* mkindname[] = {"unknown", "general", "highonly", "main", "sim"};
 inline constexpr const char* mbenchname[] = {"none", "boot", "quit", "drop"};
-inline constexpr const char* mpassname[] = {"skin", "rows", "top", "cull", "depth", "mask", "main", "view", "ui", "last"};
+inline constexpr const char* mpassname[] = {"skin", "bodies", "rows", "top", "cull", "depth", "mask", "main", "view", "ui", "last"};
 
 static_assert(sizeof(mphasename) / sizeof(mphasename[0]) == static_cast<uint32_t>(mphase::count));
 static_assert(sizeof(mstagename) / sizeof(mstagename[0]) == static_cast<uint32_t>(mstage::count));

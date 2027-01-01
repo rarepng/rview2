@@ -9,6 +9,7 @@ void rowmain(uint3 id : SV_DispatchThreadID) {
 	const GPUEntityState e = entityStates[pc.frameIndex][id.x];
 	const float4x4 m = buildTransform(e.position, e.rotation, e.scale);
 	const bool casts = (e.flags & ENOSHADOW) == 0 && (e.tint >> 24) == 255;
+	const uint place = e.flags >> EPOSE;
 	uint2* table = (uint2*)full(pc.table);
 	srow* rows = (srow*)full(pc.rows);
 
@@ -20,8 +21,12 @@ void rowmain(uint3 id : SV_DispatchThreadID) {
 	r.offflags = 0;
 	r.addr = uint2(0, 0);
 
-	if (e.modelID != 0xFFFFFFFF)
+	if (place != 0) {
+		if (pc.nposes != 0)
+			r.addr = pc.homes[place];
+	} else if (e.modelID != 0xFFFFFFFF) {
 		r.addr = table[e.modelID];
+	}
 
 	rows[id.x] = r;
 }

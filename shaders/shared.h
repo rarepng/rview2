@@ -191,6 +191,7 @@ struct vkpushconstants {
 	SPTR(spose) poses;
 	SPTR(svert) skins;
 	SPTR(uint32_t) starts;
+	SPTR(suvec2) homes;
 };
 
 SCONST uint32_t ENVLIGHTS = 16;
@@ -246,8 +247,9 @@ static_assert(sizeof(cams) == 752 && offsetof(cams, camPos) == 128 && offsetof(c
 static_assert(sizeof(srow) == 64 && offsetof(srow, idmask) == 48 && offsetof(srow, addr) == 56);
 static_assert(sizeof(spose) == 8);
 static_assert(sizeof(svert) == 16);
-static_assert(sizeof(vkpushconstants) == 64 && offsetof(vkpushconstants, rows) == 16 && offsetof(vkpushconstants, top) == 32 &&
-			  offsetof(vkpushconstants, poses) == 40 && offsetof(vkpushconstants, skins) == 48 && offsetof(vkpushconstants, starts) == 56);
+static_assert(sizeof(vkpushconstants) == 72 && offsetof(vkpushconstants, rows) == 16 && offsetof(vkpushconstants, top) == 32 &&
+			  offsetof(vkpushconstants, poses) == 40 && offsetof(vkpushconstants, skins) == 48 && offsetof(vkpushconstants, starts) == 56 &&
+			  offsetof(vkpushconstants, homes) == 64);
 #endif
 
 #endif

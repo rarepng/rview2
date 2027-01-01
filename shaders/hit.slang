@@ -41,12 +41,29 @@ surf sfind(uint inst, uint geo, uint tri, float2 bary) {
 		v = vertexBuffers[NonUniformResourceIndex(p.idxIdx)].Load3(p.indexByteOffset + v.x * 4);
 	}
 
-	const float3 pos = tmix3(p.posIdx, v, w);
+	const uint place = e.flags >> EPOSE;
+	uint posed = NOPOSE;
+
+	if (place != 0 && pc.nposes != 0)
+		posed = pc.starts[place];
+
+	float3 pos;
 	float3 nor = float3(0.0, 1.0, 0.0);
 	float2 uv = float2(0.0, 0.0);
 
-	if (p.norIdx != 0xFFFFFFFF)
-		nor = tmix3(p.norIdx, v, w);
+	if (posed != NOPOSE) {
+		const svert a = pc.skins[posed + p.vfirst + v.x];
+		const svert b = pc.skins[posed + p.vfirst + v.y];
+		const svert c = pc.skins[posed + p.vfirst + v.z];
+
+		pos = a.pos * w.x + b.pos * w.y + c.pos * w.z;
+		nor = nopen(a.nor) * w.x + nopen(b.nor) * w.y + nopen(c.nor) * w.z;
+	} else {
+		pos = tmix3(p.posIdx, v, w);
+
+		if (p.norIdx != 0xFFFFFFFF)
+			nor = tmix3(p.norIdx, v, w);
+	}
 
 	if (p.texIdx != 0xFFFFFFFF)
 		uv = tmix2(p.texIdx, v, w);
@@ -65,7 +82,12 @@ surf sfind(uint inst, uint geo, uint tri, float2 bary) {
 float4 scolour(surf s) {
 	const MaterialData m = materials[s.mat];
 	const float4 tint = float4(uint4(s.tint, s.tint >> 8, s.tint >> 16, s.tint >> 24) & 0xFFu) / 255.0;
-	return m.baseColorFactor * tint * tex[NonUniformResourceIndex(m.albedoIdx)].SampleLevel(s.uv, 0.0);
+	float4 albedo = float4(1.0, 1.0, 1.0, 1.0);
+
+	if (m.albedoIdx < 0xAAAAAAAA)
+		albedo = tex[NonUniformResourceIndex(m.albedoIdx)].SampleLevel(s.uv, 0.0);
+
+	return m.baseColorFactor * tint * albedo;
 }
 
 #endif

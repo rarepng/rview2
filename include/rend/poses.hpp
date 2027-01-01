@@ -23,6 +23,7 @@ namespace poses {
 	inline constexpr uint32_t MAXGROUPS = 65535;
 	inline constexpr uint64_t SKINREST = 300;
 	inline constexpr VkDeviceSize STARTS = MAXPOSES * sizeof(spose);
+	inline constexpr VkDeviceSize HOMES = STARTS + (MAXPOSES + 1) * sizeof(uint32_t);
 
 	struct pkey {
 		uint32_t model = NONE;
@@ -53,8 +54,10 @@ namespace poses {
 		float bound = 0.0f;
 		float dist = 0.0f;
 		bool seen = false;
+		bool casts = false;
 		uint64_t frame = 0;
 		uint64_t used = 0;
+		uint64_t stamp = 0;
 	};
 
 	struct bufs {
@@ -80,11 +83,13 @@ namespace poses {
 	inline uint64_t g_mbat = 0;
 	inline spose* g_list = nullptr;
 	inline uint32_t* g_starts = nullptr;
+	inline VkDeviceAddress* g_homes = nullptr;
 	inline uint32_t g_room = 0;
 	inline uint32_t g_nlist = 0;
 	inline uint32_t g_ntaken = 0;
 	inline glm::vec3 g_eye{};
 	inline std::array<glm::vec4, 4> g_sides{};
+	inline float g_reach = 0.0f;
 
 	inline uint32_t vblocks(uint32_t model) noexcept {
 		if (model >= g_assets.models.size() || g_assets.models[model].primitiveCount == 0)
@@ -107,11 +112,12 @@ namespace poses {
 	inline bufs* make(VmaAllocator alloc, uint32_t nblocks) noexcept {
 		constexpr VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 		const VkBufferUsageFlags skinuse = rays::on ? usage | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : usage;
+		const VkDeviceSize lsize = rays::on ? HOMES + (MAXPOSES + 1) * sizeof(VkDeviceAddress) : HOMES;
 		bufs b{.nblocks = nblocks};
 		bool ok = vkvbo::init(alloc, b.skins, VkDeviceSize{nblocks} * SKINBLOCK * sizeof(svert), skinuse);
 
 		for (GpuBuffer& l : b.lists)
-			ok = ok && vkvbo::minit(alloc, l, STARTS + (MAXPOSES + 1) * sizeof(uint32_t), usage);
+			ok = ok && vkvbo::minit(alloc, l, lsize, usage);
 
 		if (ok)
 			return new bufs{b};
@@ -153,7 +159,7 @@ namespace poses {
 			if (made->nblocks != 0) {
 				drop(std::exchange(g_bufs, made));
 				SDL_Log("[rview2] poses: %u MB for the results now, the last frame had %u poses that need %.1f MB", made->nblocks / 1024,
-						g_acount.nseen, g_acount.nblocks / 1024.0);
+						g_acount.nseen + g_acount.ncasts, g_acount.nblocks / 1024.0);
 			} else {
 				delete made;
 				g_stuck = true;
@@ -180,17 +186,19 @@ namespace poses {
 		return g_bufs;
 	}
 
-	inline void open(bufs* b, const glm::mat4& vp, const glm::vec3& eye) noexcept {
+	inline void open(bufs* b, const glm::mat4& vp, const glm::vec3& eye, float reach) noexcept {
 		g_frame = rview::core::global_frame_counter.load(std::memory_order_relaxed);
 		g_ticks = SDL_GetTicks();
 		g_list = b ? static_cast<spose*>(b->lists[rview::core::currentFrame].mapped) : nullptr;
 		g_starts = b ? reinterpret_cast<uint32_t*>(g_list + MAXPOSES) : nullptr;
+		g_homes = b && rays::on ? reinterpret_cast<VkDeviceAddress*>(g_starts + MAXPOSES + 1) : nullptr;
 		g_room = b ? b->nblocks : 0;
 		g_nlist = 0;
 		g_ntaken = 0;
 		g_acount = {.mb = g_room / 1024};
 		g_shown.clear();
 		g_eye = eye;
+		g_reach = reach;
 
 		const glm::mat4 rows = glm::transpose(vp);
 		g_sides = {rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1]};
@@ -236,7 +244,8 @@ namespace poses {
 		return at;
 	}
 
-	inline void show(uint32_t& place, const pkey& k, uint32_t who, const glm::vec3& pos, const glm::vec3& scale, uint32_t inst) noexcept {
+	inline void show(
+		uint32_t& place, const pkey& k, uint32_t who, const glm::vec3& pos, const glm::vec3& scale, uint32_t inst, uint64_t stamp) noexcept {
 		++g_acount.ninst;
 
 		if (g_poses[place].key != k)
@@ -253,8 +262,10 @@ namespace poses {
 			p.used = g_ticks;
 			p.nuse = 0;
 			p.inst = inst;
+			p.stamp = stamp;
 			p.posed = NOPOSE;
 			p.seen = false;
+			p.casts = false;
 			p.dist = std::numeric_limits<float>::max();
 			g_shown.push_back(place);
 		}
@@ -271,7 +282,12 @@ namespace poses {
 		const glm::vec3 size = glm::abs(scale);
 		const float r = p.bound * std::max({size.x, size.y, size.z});
 
-		p.seen = std::ranges::all_of(g_sides, [&](const glm::vec4& side) { return glm::dot(glm::vec3{side}, pos) + side.w >= -r; });
+		const float in = std::ranges::fold_left(g_sides, std::numeric_limits<float>::max(), [&](float least, const glm::vec4& side) {
+			return std::min(glm::dot(glm::vec3{side}, pos) + side.w, least);
+		});
+
+		p.seen = in >= -r;
+		p.casts |= in >= -r - g_reach;
 	}
 
 	inline void close(VmaAllocator alloc) noexcept {
@@ -280,12 +296,13 @@ namespace poses {
 		for (const uint32_t place : g_shown) {
 			const pose& p = g_poses[place];
 
-			if (!p.seen)
+			if (!p.casts)
 				continue;
 
-			++g_acount.nseen;
+			g_acount.nseen += p.seen;
+			g_acount.ncasts += !p.seen;
 			g_acount.nblocks += p.nblocks;
-			g_wishes.push_back(uint64_t{std::bit_cast<uint32_t>(p.dist)} << 16 | place);
+			g_wishes.push_back(uint64_t{!p.seen} << 47 | uint64_t{std::bit_cast<uint32_t>(p.dist)} << 16 | place);
 		}
 
 		if (g_starts == nullptr)

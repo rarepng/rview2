@@ -178,7 +178,7 @@ namespace rays {
 		tfree(objs, g_ttop);
 	}
 
-	inline void trows(VkCommandBuffer c, ttop& t, VkPipeline p, uint32_t ninst, uint32_t frame) {
+	inline void trows(VkCommandBuffer c, ttop& t, VkPipeline p, uint32_t ninst, uint32_t frame, VkDeviceAddress homes, uint32_t nposes) {
 		constexpr VkPipelineStageFlags2 comp = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 		constexpr VkPipelineStageFlags2 copy = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 		constexpr VkAccessFlags2 reads = VK_ACCESS_2_SHADER_READ_BIT;
@@ -207,8 +207,10 @@ namespace rays {
 		vkpushconstants pc{};
 		pc.stride = ninst;
 		pc.frameIndex = frame;
+		pc.nposes = nposes;
 		pc.rows = lohi(t.rows.address);
 		pc.table = lohi(t.table.address);
+		pc.homes = homes;
 		vkCmdPushConstants(c,
 						   rview::core::globalPipelineLayout,
 						   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,

@@ -30,6 +30,7 @@
 #include <rend/structs.hpp>
 #include <rend/switches.hpp>
 #include <rend/poses.hpp>
+#include <rend/bodies.hpp>
 
 // i ccba
 inline void jdump() noexcept {
@@ -738,10 +739,11 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 			auto& r = model_manager::g_registry;
 
 			const uint32_t nw = r.morph_weight_counts[i];
+			const float* w = nullptr;
 			bool own = false;
 
 			if (nw != 0) {
-				const float* const w = r.flat_morph_weights.data() + r.morph_weight_offsets[i];
+				w = r.flat_morph_weights.data() + r.morph_weight_offsets[i];
 				own = (std::ranges::fold_left(w, w + nw, 0u, [](uint32_t a, float b) { return a | std::bit_cast<uint32_t>(b); }) << 1) != 0;
 			}
 
@@ -749,11 +751,15 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 				const uint32_t at = r.dense_to_sparse[i];
 				const uint32_t who = (r.generations[at] << 20) | at;
 				uint32_t& place = r.shown[i].place;
+				uint64_t stamp = (e.isSkinned & 0xFFFF) == 1 ? poses::g_frame : uint64_t{e.isSkinned} << 32 | e.jointOffset;
 
-				if (own)
+				if (own) {
 					k = {.model = id, .own = who};
+					stamp = std::ranges::fold_left(
+						w, w + nw, stamp, [](uint64_t a, float b) { return (a ^ std::bit_cast<uint32_t>(b)) * 0x9E3779B97F4A7C15; });
+				}
 
-				poses::show(place, k, who, e.position, e.scale, n);
+				poses::show(place, k, who, e.position, e.scale, n, stamp);
 				e.flags |= place << EPOSE;
 			}
 		}
@@ -1147,6 +1153,7 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 
 	iclean();
 	poses::clean();
+	bodies::clean();
 	rays::sclean(mvkobjs);
 	rays::tclean(mvkobjs);
 	bury(mvkobjs);
@@ -2203,15 +2210,20 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const bool traced = shadows || (rays::on && sw.view == pview::rays);
 	const bool nview = sw.view == pview::normal || sw.view == pview::lift;
 	const bool wantdepth = shadows || nview;
-	const bool wantskin = sw.avatars || wantdepth;
+	const bool wantskin = sw.avatars || wantdepth || traced;
 	const VkPipeline skinp = wantskin ? pline::pget(mvkobjs, playout::skpline, playout::mkskin) : VK_NULL_HANDLE;
 	poses::bufs* const pbufs = wantskin ? poses::get(mvkobjs) : nullptr;
-	poses::open(skinp != VK_NULL_HANDLE ? pbufs : nullptr, persviewproj[1] * persviewproj[0], rview::core::camwpos);
+	poses::open(skinp != VK_NULL_HANDLE ? pbufs : nullptr,
+				persviewproj[1] * persviewproj[0],
+				rview::core::camwpos,
+				traced ? static_cast<float>(g_aknobs.reach) : 0.0f);
 	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame, wantskin);
 	poses::close(mvkobjs.alloc);
+	bodies::pick(mvkobjs, traced);
 	model_manager::psweep();
 	isweep();
 	poses::sweep();
+	bodies::sweep();
 	model_manager::pflush(mvkobjs);
 	rays::sflush(mvkobjs, sw.structs || traced);
 	rays::ssweep(sw.structs || traced);
@@ -2273,6 +2285,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const bool bends = poses::g_nlist != 0;
 	const VkDeviceAddress paddr = bends ? pbufs->lists[rview::core::currentFrame].address + poses::STARTS : 0;
 	const VkDeviceAddress saddr = bends ? pbufs->skins.address : 0;
+	const VkDeviceAddress haddr = bends ? pbufs->lists[rview::core::currentFrame].address + poses::HOMES : 0;
 	const rneed sneed = bends ? rneed{rres::skins, ruse::vread} : rneed{rres::insts, ruse::vread};
 
 	if (bends) {
@@ -2284,10 +2297,16 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	if (mready || (rready && rayp != VK_NULL_HANDLE)) {
 		rshare(rres::rows, top->rows.buffer);
 
-		currentgraph.add_pass(
-			mpass::rows, {{rres::rows, ruse::cwrite}}, [c, top, rowp, ninst] { rays::trows(c, *top, rowp, ninst, rview::core::currentFrame); });
+		if (!bodies::g_ups.empty())
+			currentgraph.add_pass(mpass::bodies, {{rres::skins, ruse::bread}, {rres::bodies, ruse::bwrite}}, [c] { bodies::run(c); });
 
-		currentgraph.add_pass(mpass::top, {{rres::rows, ruse::bread}, {rres::top, ruse::bwrite}}, [c, top, ninst] { rays::tbuild(c, *top, ninst); });
+		currentgraph.add_pass(mpass::rows, {{rres::rows, ruse::cwrite}}, [c, top, rowp, ninst, haddr] {
+			rays::trows(c, *top, rowp, ninst, rview::core::currentFrame, haddr, poses::g_nlist);
+		});
+
+		currentgraph.add_pass(mpass::top,
+							  {{rres::rows, ruse::bread}, {rres::top, ruse::bwrite}, {rres::bodies, ruse::sread}},
+							  [c, top, ninst] { rays::tbuild(c, *top, ninst); });
 	}
 
 	const auto vscope = [&mvkobjs, &pic, c](VkImageView view, VkAttachmentLoadOp load, bool z) {
@@ -2420,7 +2439,11 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 		currentgraph.add_pass(
 			mpass::mask,
-			{{rres::depth, ruse::cread}, {rres::normal, ruse::cread}, {rres::top, ruse::cray}, {rres::mask, ruse::cwrite}},
+			{{rres::depth, ruse::cread},
+			 {rres::normal, ruse::cread},
+			 {rres::top, ruse::cray},
+			 {rres::bodies, ruse::cray},
+			 {rres::mask, ruse::cwrite}},
 			[c, maskp, ext = pic.ext, taddr = rays::lohi(top->addr)] {
 				vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, maskp);
 				vkCmdBindDescriptorSets(
@@ -2457,12 +2480,14 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	const bool mview = sw.view == pview::mask;
 	const rneed vneed = plain ? rneed{mview ? rres::mask : nview ? rres::normal : rres::depth, ruse::pread} : rneed{rres::top, ruse::pray};
+	const rneed bneed = plain ? vneed : rneed{rres::bodies, ruse::pray};
+	const rneed pneed = plain || !bends ? vneed : rneed{rres::skins, ruse::pread};
 
 	if (viewp != VK_NULL_HANDLE && (mready || !mview) && (dready || !nview)) {
 		currentgraph.add_pass(
 			mpass::view,
-			{{rres::colour, ruse::target}, vneed},
-			[&bscope, c, viewp, mode = std::to_underlying(sw.view), taddr = plain ? glm::uvec2{} : rays::lohi(top->addr)] {
+			{{rres::colour, ruse::target}, vneed, bneed, pneed},
+			[&bscope, c, viewp, saddr, paddr, mode = std::to_underlying(sw.view), taddr = plain ? glm::uvec2{} : rays::lohi(top->addr)] {
 				bscope(VK_ATTACHMENT_LOAD_OP_LOAD, false);
 
 				vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, viewp);
@@ -2472,7 +2497,10 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 				vkpushconstants pc_view{};
 				pc_view.frameIndex = rview::core::currentFrame;
 				pc_view.mode = mode;
+				pc_view.nposes = poses::g_nlist;
 				pc_view.top = taddr;
+				pc_view.skins = saddr;
+				pc_view.starts = paddr;
 				vkCmdPushConstants(c,
 								   rview::core::globalPipelineLayout,
 								   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
