@@ -49,7 +49,7 @@ enum struct mstage : uint8_t {
 enum struct mmark : uint8_t { mainentry, initdone, firstframe, firstmodel, allboot, quit, joined, cleaned, count };
 enum struct mstep : uint8_t { queued, started, bakebegin, bakeend, parsed, committed, pushed, ended, spawned, count };
 enum struct mbench : uint8_t { none, boot, quit, drop, count };
-enum struct mpass : uint8_t { rows, top, cull, depth, main, view, ui, last, count };
+enum struct mpass : uint8_t { rows, top, cull, depth, mask, main, view, ui, last, count };
 
 // names for the report, in enum order
 inline constexpr const char* mphasename[] = {"loading", "steady"};
@@ -59,7 +59,7 @@ inline constexpr const char* mstagename[] = {"fence",  "setup",	   "acquire", "e
 inline constexpr const char* mmarkname[] = {"mainentry", "initdone", "firstframe", "firstmodel", "allboot", "quit", "joined", "cleaned"};
 inline constexpr const char* mkindname[] = {"unknown", "general", "highonly", "main", "sim"};
 inline constexpr const char* mbenchname[] = {"none", "boot", "quit", "drop"};
-inline constexpr const char* mpassname[] = {"rows", "top", "cull", "depth", "main", "view", "ui", "last"};
+inline constexpr const char* mpassname[] = {"rows", "top", "cull", "depth", "mask", "main", "view", "ui", "last"};
 
 static_assert(sizeof(mphasename) / sizeof(mphasename[0]) == static_cast<uint32_t>(mphase::count));
 static_assert(sizeof(mstagename) / sizeof(mstagename[0]) == static_cast<uint32_t>(mstage::count));
@@ -977,7 +977,7 @@ struct metrics {
 				len += static_cast<std::size_t>(
 					std::snprintf(buf + len, sizeof(buf) - len, "%s%s %.3f", len ? ", " : " | ", mpassname[i], mean(p.pass[i]) / 1e6));
 
-		SDL_Log("bench %s: %ux%u | gpu %.3f ms, p99 %.3f%s | cpu %.3f ms | longest gap %.2f ms | card %.0f MB",
+		SDL_Log("bench %s: %ux%u | gpu %.3f ms, p99 %.3f%s | cpu %.3f ms | longest gap %.2f ms | card %.0f MB, %.0f MB at the end",
 				mbenchname[std::to_underlying(bmode)],
 				fw,
 				fh,
@@ -986,7 +986,8 @@ struct metrics {
 				buf,
 				cpu,
 				mms(p.interval.hi),
-				mmb(vpeak));
+				mmb(vpeak),
+				mmb(vused));
 	}
 
 	static uint32_t clamp32(uint64_t v) noexcept {

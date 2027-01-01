@@ -13,6 +13,7 @@ namespace playout {
 	inline pline::lpline rayview;
 	inline pline::lpline normpline;
 	inline pline::lpline litpline;
+	inline pline::lpline maskpline;
 
 	inline bool init_pipelines(rvkbucket& objs) {
 		// hardcoded shaders
@@ -54,6 +55,9 @@ namespace playout {
 						   p,
 						   {.vx = "shaders/vx.spv", .px = "shaders/lx.spv", .colours = {objs.cformat}, .depth = objs.rddepthformat, .blend = true});
 	}
+	inline bool mkmask(rvkbucket& objs, VkPipeline& p) noexcept {
+		return pline::initcompute(objs, rview::core::globalPipelineLayout, p, "shaders/mk.spv");
+	}
 	inline void cleanup_pipelines(rdev& objs) {
 		pline::cleanup(objs, skinnedpline);
 		pline::cleanup(objs, viewpline);
@@ -61,6 +65,7 @@ namespace playout {
 		pline::cleanup(objs, rayview);
 		pline::cleanup(objs, normpline);
 		pline::cleanup(objs, litpline);
+		pline::cleanup(objs, maskpline);
 		pline::cleanup(objs, rview::core::globalcullpline);
 	}
 	inline bool init_bindless(rdev& objs) {

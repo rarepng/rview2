@@ -5,6 +5,7 @@
 #include <core/rvk.hpp>
 #include <cstdint>
 #include <playout.hpp>
+#include <rend/switches.hpp>
 #include <vkrenderer.hpp>
 #include <vulkan/vulkan.h>
 #include "../../shaders/shared.h"
@@ -25,6 +26,7 @@ struct lpic {
 	bool asked = false;
 	bool bound = false;
 	uint64_t used = 0;
+	uint64_t frame = 0;
 };
 
 inline lpic normpic{
@@ -33,7 +35,14 @@ inline lpic normpic{
 	.slot = TEXNORMAL,
 };
 
-inline lpic* g_pics[] = {&normpic};
+inline lpic maskpic{
+	.format = VK_FORMAT_R16_UNORM,
+	.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+	.slot = TEXMASK,
+	.sslot = PICMASK,
+};
+
+inline lpic* g_pics[] = {&normpic, &maskpic};
 
 inline rpict* imake(rdev& objs, const lpic& l, VkExtent2D ext) noexcept {
 	const VkImageCreateInfo iinfo{
@@ -118,6 +127,7 @@ static_assert(rview::core::MAX_FRAMES_IN_FLIGHT <= 3, "a new size writes its pla
 
 inline rpict* iget(rvkbucket& objs, lpic& l, VkExtent2D ext) noexcept {
 	l.used = SDL_GetTicks();
+	l.frame = rview::core::global_frame_counter;
 	rpict* const p = l.there.load(std::memory_order_acquire);
 
 	if (p == nullptr) {
@@ -157,9 +167,10 @@ inline void isweep() noexcept {
 		return;
 
 	const uint64_t now = SDL_GetTicks();
+	const uint64_t frame = rview::core::global_frame_counter;
 
 	for (lpic* const l : g_pics) {
-		if (now - l->used >= 10'000)
+		if (now - l->used >= pickeep && frame - l->frame > 1)
 			idrop(*l);
 	}
 }

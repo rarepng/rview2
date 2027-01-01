@@ -21,5 +21,11 @@ float4 dvmain(float4 pos : SV_Position) : SV_Target {
 		grey = 1.0 - saturate(log2(1.0 + d) / 13.0);
 	}
 
+	if (pc.mode == VIEWMASK) {
+		const uint nray = cammats[pc.frameIndex].nray;
+		const uint bits = uint(tex[TEXMASK].Load(int3(int2(pos.xy), 0)).r * 65535.0 + 0.5);
+		grey = float(countbits(bits & ((1u << nray) - 1u))) / float(nray);
+	}
+
 	return float4(grey, grey, grey, 1.0);
 }

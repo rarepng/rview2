@@ -13,7 +13,7 @@
 #include <dbg/metrics.hpp>
 #include <tracy/Tracy.hpp>
 
-enum struct rres : uint8_t { colour, depth, draws, ndraws, insts, rows, top, normal, count };
+enum struct rres : uint8_t { colour, depth, draws, ndraws, insts, rows, top, normal, mask, count };
 enum struct ruse : uint8_t { cread, cwrite, vread, pread, indirect, target, ztest, bread, bwrite, pray, cray, count };
 
 struct rhow {

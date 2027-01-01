@@ -1,11 +1,14 @@
 #pragma once
 #include <SDL3/SDL_log.h>
+#include <SDL3/SDL_timer.h>
 #include <atomic>
 #include <core/scene.hpp>
 #include <cstdint>
 #include <playout.hpp>
 #include <rend/rays.hpp>
 #include <rend/structs.hpp>
+#include <rend/switches.hpp>
+#include <vkrenderer.hpp>
 #include <vkvbo.hpp>
 #include <vulkan/vulkan.h>
 #include "../../shaders/shared.h"
@@ -116,6 +119,57 @@ namespace rays {
 			jprio::low);
 
 		return nullptr;
+	}
+
+	inline void ssweep(bool want) {
+		static uint64_t last = 0;
+		static uint32_t turn = 0;
+
+		if (want) {
+			last = SDL_GetTicks();
+			return;
+		}
+
+		if (last == 0 || (++turn & 63) != 0 || SDL_GetTicks() - last < structkeep || g_sbusy.load(std::memory_order_acquire))
+			return;
+
+		auto& row = vkrenderer::g_asset_death_row;
+		ttop* const t = g_tready.load(std::memory_order_acquire);
+		bool rest = t == nullptr && g_tasked.load(std::memory_order_relaxed);
+
+		for (auto& [id, m] : g_smodels) {
+			if (m.state == sstate::waits)
+				continue;
+
+			if (m.state == sstate::coming) {
+				rest = true;
+				continue;
+			}
+
+			if (m.state == sstate::card)
+				row.push_back({.as = m.as, .asbuf = m.buf});
+
+			m.state = sstate::waits;
+			m.as = VK_NULL_HANDLE;
+			m.buf = {};
+			m.addr = 0;
+			g_swaiting.push_back(id);
+		}
+
+		g_ssets.clear();
+
+		if (t != nullptr) {
+			row.push_back({.as = t->as, .asbuf = t->buf});
+			row.push_back({.vbo = t->table});
+			row.push_back({.vbo = t->rows});
+			row.push_back({.vbo = t->scratch});
+			*t = {};
+			g_tready.store(nullptr, std::memory_order_relaxed);
+			g_tasked.store(false, std::memory_order_relaxed);
+		}
+
+		if (!rest)
+			last = 0;
 	}
 
 	inline void tclean(rdev& objs) {

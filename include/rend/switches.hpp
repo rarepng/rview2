@@ -1,5 +1,6 @@
 #pragma once
 #include <SDL3/SDL_log.h>
+#include <SDL3/SDL_timer.h>
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -12,23 +13,31 @@
 #include <utility>
 #include "../../shaders/shared.h"
 
-enum struct pview : uint32_t { off = 0, depth = VIEWDEPTH, rays = VIEWRAYS, normal = VIEWNORMAL, lift = VIEWLIFT, count };
-inline constexpr const char* pviewname[] = {"off", "depth", "rays", "normal", "lift"};
+enum struct pview : uint32_t { off = 0, depth = VIEWDEPTH, rays = VIEWRAYS, normal = VIEWNORMAL, lift = VIEWLIFT, mask = VIEWMASK, count };
+inline constexpr const char* pviewname[] = {"off", "depth", "rays", "normal", "lift", "mask"};
 static_assert(std::size(pviewname) == std::to_underlying(pview::count));
 
 struct pswitch {
 	pview view = pview::off;
 	bool structs = false;
 	bool light = false;
+	bool shadows = false;
 };
 inline pswitch g_switch{};
+inline uint64_t pickeep = 10'000;
+inline uint64_t structkeep = 10'000;
+inline uint64_t g_flip = 0;
+
+inline bool shadowed() noexcept {
+	return rays::on && g_switch.light && g_switch.shadows;
+}
 
 struct sname {
 	const char* name;
 	bool pswitch::* on;
 	bool ray;
 };
-inline constexpr sname snames[] = {{"structures", &pswitch::structs, true}, {"light", &pswitch::light, false}};
+inline constexpr sname snames[] = {{"structures", &pswitch::structs, true}, {"light", &pswitch::light, false}, {"shadows", &pswitch::shadows, true}};
 
 inline void swargs(int argc, char** argv) noexcept {
 	for (int i = 1; i < argc; ++i) {
@@ -66,6 +75,24 @@ inline void swargs(int argc, char** argv) noexcept {
 			continue;
 		}
 
+		if (const bool keep = arg == "--keep"; keep || arg == "--flip") {
+			const std::string_view num = ++i < argc ? argv[i] : "";
+			const uint32_t least = keep ? 0 : 1;
+			uint32_t n = 0;
+
+			if (const auto got = std::from_chars(num.begin(), num.end(), n); got && got.ptr == num.end() && n >= least && n <= 3600) {
+				if (keep)
+					pickeep = structkeep = n * 1000;
+				else
+					g_flip = n * 1000;
+
+				continue;
+			}
+
+			SDL_Log("%s: \"%.*s\" is no whole number from %u to 3600", arg.data(), static_cast<int>(num.size()), num.data(), least);
+			continue;
+		}
+
 		if (arg != "--view")
 			continue;
 
@@ -84,6 +111,24 @@ inline void swargs(int argc, char** argv) noexcept {
 	}
 }
 
+inline void swflip() noexcept {
+	static pswitch other{};
+	static uint64_t next = 0;
+
+	if (g_flip == 0)
+		return;
+
+	const uint64_t now = SDL_GetTicks();
+
+	if (now < next)
+		return;
+
+	if (next != 0)
+		std::swap(g_switch, other);
+
+	next = now + g_flip;
+}
+
 inline void swui() noexcept {
 	ImGui::SetNextWindowCollapsed(true, ImGuiCond_FirstUseEver);
 
@@ -92,7 +137,7 @@ inline void swui() noexcept {
 			for (const auto [i, name] : std::views::enumerate(pviewname)) {
 				const pview v = static_cast<pview>(i);
 
-				if (v == pview::rays && !rays::on)
+				if ((v == pview::rays || v == pview::mask) && !rays::on)
 					continue;
 
 				if (ImGui::Selectable(name, v == g_switch.view))

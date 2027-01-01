@@ -1023,7 +1023,6 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 
 	//temp
 	mvkobjs.cleanupQ.flush();
-	mvkobjs.deletionQ.flush();
 
 	vkDestroyImageView(mvkobjs.vkdevice.device, mvkobjs.rddepthimageview, nullptr);
 	vmaDestroyImage(mvkobjs.alloc, mvkobjs.rddepthimage, mvkobjs.rddepthimagealloc);
@@ -1711,9 +1710,6 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	// good spot as any
 	mvkobjs.sbelts[rview::core::currentFrame].reset();
 
-	//temp
-	mvkobjs.deletionQ.flush();
-
 	auto& currentgraph = rview::core::frameGraphs[rview::core::currentFrame];
 	currentgraph.clear();
 
@@ -1838,10 +1834,16 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vkrenderer::g_asset_death_row.push_back(std::move(dead));
 	}
 
-	for (int i = (int)g_asset_death_row.size() - 1; i >= 0; --i) {
+	static constexpr uint32_t MAXDEAD = 16;
+
+	for (int i = (int)g_asset_death_row.size() - 1, left = MAXDEAD; i >= 0; --i) {
 		auto& dead = g_asset_death_row[i];
 
 		if (dead.framesRemaining == 0) {
+			if (left == 0)
+				continue;
+
+			--left;
 			rays::sfree(mvkobjs, dead.as, dead.asbuf);
 
 			if (dead.vbo.buffer != VK_NULL_HANDLE) {
@@ -1918,6 +1920,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	client::frame(mvkobjs);
+	swflip();
 	const pswitch sw = g_switch;
 	const elight sl = g_light;
 
@@ -2154,8 +2157,10 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	model_manager::psweep();
 	isweep();
 	model_manager::pflush(mvkobjs);
-	const bool traced = rays::on && sw.view == pview::rays;
+	const bool shadows = rays::on && sw.light && sw.shadows && sl.amount > 0.0f && g_env.n > 0;
+	const bool traced = shadows || (rays::on && sw.view == pview::rays);
 	rays::sflush(mvkobjs, sw.structs || traced);
+	rays::ssweep(sw.structs || traced);
 	gm.stage(mstage::assetsync);
 	sync_assets_to_gpu(c, mvkobjs);
 	gm.stage(mstage::record);
@@ -2199,15 +2204,21 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 	rays::ttop* const top = traced ? rays::tget(mvkobjs) : nullptr;
 	const VkPipeline rowp = traced ? pline::pget(mvkobjs, playout::rowpline, playout::mkrows) : VK_NULL_HANDLE;
-	const VkPipeline rayp = traced ? pline::pget(mvkobjs, playout::rayview, playout::mkrays) : VK_NULL_HANDLE;
-	const bool rready = top != nullptr && rowp != VK_NULL_HANDLE && rayp != VK_NULL_HANDLE;
+	const VkPipeline rayp = traced && sw.view == pview::rays ? pline::pget(mvkobjs, playout::rayview, playout::mkrays) : VK_NULL_HANDLE;
+	const bool rready = top != nullptr && rowp != VK_NULL_HANDLE;
 
-	const bool wantdepth = sw.view == pview::normal || sw.view == pview::lift;
+	const bool nview = sw.view == pview::normal || sw.view == pview::lift;
+	const bool wantdepth = shadows || nview;
 	const rpict* const norm = wantdepth ? iget(mvkobjs, normpic, pic.ext) : nullptr;
 	const VkPipeline normp = wantdepth ? pline::pget(mvkobjs, playout::normpline, playout::mknorm) : VK_NULL_HANDLE;
 	const bool dready = norm != nullptr && normp != VK_NULL_HANDLE;
 
-	if (rready) {
+	const VkPipeline litp = sw.light ? pline::pget(mvkobjs, playout::litpline, playout::mklit) : VK_NULL_HANDLE;
+	const VkPipeline maskp = shadows ? pline::pget(mvkobjs, playout::maskpline, playout::mkmask) : VK_NULL_HANDLE;
+	const rpict* const mask = shadows ? iget(mvkobjs, maskpic, pic.ext) : nullptr;
+	const bool mready = rready && dready && litp != VK_NULL_HANDLE && maskp != VK_NULL_HANDLE && mask != nullptr;
+
+	if (mready || (rready && rayp != VK_NULL_HANDLE)) {
 		rshare(rres::rows, top->rows.buffer);
 
 		currentgraph.add_pass(
@@ -2297,7 +2308,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			vkCmdDispatch(c, (ninst + 63) / 64, 1, 1);
 		});
 
-	const auto dlist = [&vscope, c, countOffset](VkImageView view, VkPipeline p) {
+	const auto dlist = [&vscope, c, countOffset](VkImageView view, VkPipeline p, uint32_t mode = 0) {
 		vscope(view, VK_ATTACHMENT_LOAD_OP_CLEAR, true);
 
 		vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
@@ -2306,6 +2317,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 
 		vkpushconstants pc_mdi{};
 		pc_mdi.frameIndex = rview::core::currentFrame;
+		pc_mdi.mode = mode;
 		vkCmdPushConstants(c,
 						   rview::core::globalPipelineLayout,
 						   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
@@ -2324,7 +2336,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vkCmdEndRendering(c);
 	};
 
-	if (dready) {
+	if (mready || (dready && nview)) {
 		rimg(rres::normal, norm->img, VK_IMAGE_ASPECT_COLOR_BIT);
 
 		currentgraph.add_pass(mpass::depth,
@@ -2336,7 +2348,31 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 							  [&dlist, view = norm->view, normp] { dlist(view, normp); });
 	}
 
-	const VkPipeline litp = sw.light ? pline::pget(mvkobjs, playout::litpline, playout::mklit) : VK_NULL_HANDLE;
+	if (mready) {
+		rimg(rres::mask, mask->img, VK_IMAGE_ASPECT_COLOR_BIT);
+
+		currentgraph.add_pass(
+			mpass::mask,
+			{{rres::depth, ruse::cread}, {rres::normal, ruse::cread}, {rres::top, ruse::cray}, {rres::mask, ruse::cwrite}},
+			[c, maskp, ext = pic.ext, taddr = rays::lohi(top->addr)] {
+				vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, maskp);
+				vkCmdBindDescriptorSets(
+					c, VK_PIPELINE_BIND_POINT_COMPUTE, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
+
+				vkpushconstants pc_mask{};
+				pc_mask.frameIndex = rview::core::currentFrame;
+				pc_mask.top = taddr;
+				vkCmdPushConstants(c,
+								   rview::core::globalPipelineLayout,
+								   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
+								   0,
+								   sizeof(vkpushconstants),
+								   &pc_mask);
+
+				vkCmdDispatch(c, (ext.width + 7) / 8, (ext.height + 7) / 8, 1);
+			});
+	}
+
 	const VkPipeline mainp = litp != VK_NULL_HANDLE ? litp : playout::skinnedpline;
 
 	currentgraph.add_pass(mpass::main,
@@ -2344,17 +2380,21 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 						   {rres::depth, ruse::ztest},
 						   {rres::draws, ruse::indirect},
 						   {rres::ndraws, ruse::indirect},
-						   {rres::insts, ruse::vread}},
-						  [&dlist, &pic, mainp] { dlist(pic.view, mainp); });
+						   {rres::insts, ruse::vread},
+						   mready ? rneed{rres::mask, ruse::pread} : rneed{rres::insts, ruse::vread}},
+						  [&dlist, &pic, mainp, mode = mready ? LITMASK : 0u] { dlist(pic.view, mainp, mode); });
 
 	const bool plain = sw.view != pview::off && sw.view != pview::rays;
 	const VkPipeline viewp = plain ? pline::pget(mvkobjs, playout::viewpline, playout::mkview) : rready ? rayp : VK_NULL_HANDLE;
 
-	if (viewp != VK_NULL_HANDLE && wantdepth == dready) {
+	const bool mview = sw.view == pview::mask;
+	const rneed vneed = plain ? rneed{mview ? rres::mask : nview ? rres::normal : rres::depth, ruse::pread} : rneed{rres::top, ruse::pray};
+
+	if (viewp != VK_NULL_HANDLE && (mready || !mview) && (dready || !nview)) {
 		currentgraph.add_pass(
 			mpass::view,
-			{{rres::colour, ruse::target}, rready ? rneed{rres::top, ruse::pray} : rneed{dready ? rres::normal : rres::depth, ruse::pread}},
-			[&bscope, c, viewp, mode = std::to_underlying(sw.view), taddr = rready ? rays::lohi(top->addr) : glm::uvec2{}] {
+			{{rres::colour, ruse::target}, vneed},
+			[&bscope, c, viewp, mode = std::to_underlying(sw.view), taddr = plain ? glm::uvec2{} : rays::lohi(top->addr)] {
 				bscope(VK_ATTACHMENT_LOAD_OP_LOAD, false);
 
 				vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, viewp);

@@ -28,6 +28,7 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+#include <rend/switches.hpp>
 
 namespace race {
 
@@ -458,6 +459,12 @@ namespace race {
 			hide(e);
 		}
 
+		mm::g_registry.noshadow(gent[7], true);
+		mm::g_registry.noshadow(gent[8], true);
+
+		for (const mm::Entity e : gmark)
+			mm::g_registry.noshadow(e, true);
+
 		std::ranges::transform(NAMES, gload.begin(), [](const char* n) { return gm.lnew(n); });
 		gaiojobs.fetch_add(1, std::memory_order_relaxed);
 
@@ -506,7 +513,7 @@ namespace race {
 			}
 		}
 
-		if (s.gdist < 0.0f) {
+		if (s.gdist < 0.0f || shadowed()) {
 			hide(gent[6]);
 		} else {
 			const glm::vec3 n = xyz(s.gnor);

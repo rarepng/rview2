@@ -64,6 +64,9 @@ StructuredBuffer<float> morphWeights[];
 StructuredBuffer<DualQuatScale> staticAnimBuffers[];
 [[vk::binding(20, 0)]]
 StructuredBuffer<GPUEntityState> entityStates[];
+[[vk::binding(21, 0)]]
+[[vk::image_format("r16")]]
+RWTexture2D<float> outpics[];
 
 [vk_push_constant]
 ConstantBuffer<vkpushconstants> pc;

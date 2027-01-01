@@ -57,5 +57,13 @@ float4 lxmain(PXin in) : SV_Target {
 	if (s.alpha < 0.01)
 		discard;
 
-	return float4(slight(s, 0xFFFF) * 0.6, s.alpha);
+	uint arrive = 0xFFFF;
+
+	if (pc.mode == LITMASK && materials[in.materialID].alphaMode != ALPHABLEND && (in.tint >> 24) == 0xFF) {
+		const uint nray = cammats[pc.frameIndex].nray;
+		const float m = tex[TEXMASK].Load(int3(int2(in.sv_pos.xy), 0)).r;
+		arrive = uint(m * 65535.0 + 0.5) | ((0xFFFFu >> nray) << nray);
+	}
+
+	return float4(slight(s, arrive) * 0.6, s.alpha);
 }

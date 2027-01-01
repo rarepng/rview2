@@ -374,7 +374,6 @@ struct alignas(64) rdev {
 	uint32_t computeQidx{};
 
 	rctx ctx{};
-	DeletionQueue deletionQ{};
 	DeletionQueue cleanupQ{};
 	std::array<StagingBelt, rview::core::MAX_FRAMES_IN_FLIGHT> sbelts{};
 
@@ -445,8 +444,6 @@ struct alignas(64) rframe {
 		 {{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE}},
 		 {{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE}}}};
 	std::array<VkFence, 3> fencez{VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
-
-	std::array<DeletionQueue, 3> framedeletionQ{};
 };
 // idk
 // static_assert(sizeof(vkpushconstants) == 128, "Struct size mismatch!");
@@ -468,18 +465,6 @@ namespace rpool {
 		vkDestroyDescriptorPool(dev, dpool, nullptr);
 	}
 };
-// useless now everything uses the death row now
-inline void safe_cleanup(rdev& objs, GpuBuffer& bufferData) {
-	VkBuffer buf = bufferData.buffer;
-	VmaAllocation alloc = bufferData.alloc;
-
-	if (buf != VK_NULL_HANDLE) {
-		objs.deletionQ.push_function([=, &objs]() { vmaDestroyBuffer(objs.alloc, buf, alloc); });
-	}
-
-	bufferData.buffer = VK_NULL_HANDLE;
-	bufferData.alloc = nullptr;
-}
 
 
 inline GpuBuffer g_morphDeltaSSBO{};
