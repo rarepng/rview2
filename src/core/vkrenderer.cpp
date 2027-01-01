@@ -661,7 +661,7 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 		e.tint = g_scene.tints[i];
 		e.rotation = g_scene.rotations[i];
 		e.scale = g_scene.scales[i];
-		e.flags = g_scene.flags[i];
+		e.flags = g_scene.flags[i] & ((1u << EPOSE) - 1);
 		e.modelID = id;
 		e.morphWeightOffset = model_manager::g_registry.morph_weight_offsets[i];
 
@@ -726,7 +726,7 @@ uint32_t vkrenderer::uinstances(VmaAllocator alloc, VkDevice dev, uint32_t read_
 			}
 
 			if (hasSkin || k.own != poses::NONE)
-				poses::show(r.shown[i].place, k);
+				e.flags |= poses::show(r.shown[i].place, k, n) << EPOSE;
 		}
 
 		gpuEntities[n++] = e;
@@ -1117,6 +1117,7 @@ void vkrenderer::cleanup(rvkbucket& mvkobjs) {
 	}
 
 	iclean();
+	poses::clean();
 	rays::sclean(mvkobjs);
 	rays::tclean(mvkobjs);
 
@@ -2176,8 +2177,9 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	gm.stage(mstage::instances);
-	poses::open();
+	poses::open(sw.avatars ? poses::get(mvkobjs) : nullptr);
 	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame, sw.avatars);
+	poses::close(mvkobjs.alloc);
 	model_manager::psweep();
 	isweep();
 	poses::sweep();

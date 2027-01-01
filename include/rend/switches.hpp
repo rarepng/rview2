@@ -27,6 +27,7 @@ struct pswitch {
 inline pswitch g_switch{};
 inline uint64_t pickeep = 10'000;
 inline uint64_t structkeep = 10'000;
+inline uint64_t skinkeep = 10'000;
 inline uint64_t g_flip = 0;
 
 inline bool shadowed() noexcept {
@@ -45,6 +46,7 @@ inline constexpr sname snames[] = {{"structures", &pswitch::structs, true},
 
 struct aknobs {
 	uint32_t posekeep = 1'000;
+	uint32_t skinmb = 256;
 };
 inline aknobs g_aknobs{};
 
@@ -55,13 +57,16 @@ struct aname {
 	uint32_t most;
 	const char* unit;
 };
-inline constexpr aname anames[] = {{"posekeep", &aknobs::posekeep, 0, 60'000, "%u ms"}};
+inline constexpr aname anames[] = {{"posekeep", &aknobs::posekeep, 0, 60'000, "%u ms"},
+								   {"skinmb", &aknobs::skinmb, 1, 4'000, "%u MB"}};
 
 struct acount {
 	uint32_t ninst = 0;
 	uint32_t nposes = 0;
 	uint32_t nplaces = 0;
 	uint32_t nblocks = 0;
+	uint32_t nslots = 0;
+	uint32_t mb = 0;
 };
 inline acount g_acount{};
 
@@ -108,7 +113,7 @@ inline void swargs(int argc, char** argv) noexcept {
 
 			if (const auto got = std::from_chars(num.begin(), num.end(), n); got && got.ptr == num.end() && n >= least && n <= 3600) {
 				if (keep)
-					pickeep = structkeep = n * 1000;
+					pickeep = structkeep = skinkeep = n * 1000;
 				else
 					g_flip = n * 1000;
 
@@ -205,6 +210,7 @@ inline void swui() noexcept {
 				ImGui::SliderScalar(a.name, ImGuiDataType_U32, &(g_aknobs.*a.at), &a.least, &a.most, a.unit, ImGuiSliderFlags_AlwaysClamp);
 
 			ImGui::Text("%u instances bend, %u poses, %u places, %.1f MB", g_acount.ninst, g_acount.nposes, g_acount.nplaces, g_acount.nblocks / 1024.0);
+			ImGui::Text("%u of %u poses have room in %u MB", g_acount.nslots, g_acount.nposes, g_acount.mb);
 		}
 	}
 

@@ -168,6 +168,16 @@ struct srow {
 	suvec2 addr;
 };
 
+struct spose {
+	uint32_t inst;
+	uint32_t block;
+};
+
+struct svert {
+	svec3 pos;
+	uint32_t nor;
+};
+
 struct vkpushconstants {
 	uint32_t stride;
 	uint32_t frameIndex;
@@ -206,6 +216,7 @@ SCONST uint32_t TEXMASK = 32765;
 SCONST uint32_t PICMASK = 0;
 SCONST uint32_t VIEWDEPTH = 1;
 SCONST uint32_t ENOSHADOW = 1;
+SCONST uint32_t EPOSE = 16;
 SCONST uint32_t RAYCAM = 1;
 SCONST uint32_t RAYSHADOW = 2;
 SCONST uint32_t VIEWRAYS = 2;
@@ -226,6 +237,8 @@ static_assert(sizeof(ModelMetadata) == 32);
 static_assert(sizeof(cams) == 752 && offsetof(cams, camPos) == 128 && offsetof(cams, invrel) == 144 && offsetof(cams, screen) == 208 &&
 			  offsetof(cams, edir) == 224 && offsetof(cams, ecol) == 480 && offsetof(cams, eamount) == 736);
 static_assert(sizeof(srow) == 64 && offsetof(srow, idmask) == 48 && offsetof(srow, addr) == 56);
+static_assert(sizeof(spose) == 8);
+static_assert(sizeof(svert) == 16);
 static_assert(sizeof(vkpushconstants) == 40 && offsetof(vkpushconstants, rows) == 16 && offsetof(vkpushconstants, top) == 32);
 #endif
 
