@@ -767,6 +767,7 @@ function(add_shader)
 			shaders/binds.slang
 			shaders/hit.slang
 			shaders/shade.slang
+			shaders/bend.slang
 			shaders/red.slang # full circle x2
 		DEPFILE "${SPV_OUTPUT}.d"
 		VERBATIM
