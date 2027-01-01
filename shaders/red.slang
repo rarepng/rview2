@@ -270,7 +270,14 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
     inUv = vertexBuffers[prim.texIdx].Load<float2>(vertexIndex * 8);
   }
 
-  bent b = vbend(prim, vertexIndex, inst.isSkinned, inst.jointOffset, inst.morphWeightOffset);
+  bent b;
+  if (inst.posed != NOPOSE) {
+    svert s = pc.skins[inst.posed + prim.vfirst + vertexIndex];
+    b.pos = s.pos;
+    b.nor = nopen(s.nor);
+  } else {
+    b = vbend(prim, vertexIndex, inst.isSkinned, inst.jointOffset, inst.morphWeightOffset);
+  }
 
   float4 worldPos = mul(inst.worldTransform, float4(b.pos, 1.0));
   float3x3 normalMat = (float3x3)inst.normalTransform;
@@ -475,13 +482,18 @@ void cxmain(uint3 threadID: SV_DispatchThreadID) {
     0.0,           0.0,           0.0,           1.0
   };
 
+  uint slot = state.flags >> EPOSE;
+  uint posed = NOPOSE;
+  if (slot != 0)
+    posed = pc.poses[slot - 1].block * SKINBLOCK;
+
   instanceData[pc.frameIndex][instanceID].worldTransform = worldTransform;
   instanceData[pc.frameIndex][instanceID].normalTransform = normalTransform;
   instanceData[pc.frameIndex][instanceID].modelID = state.modelID;
   instanceData[pc.frameIndex][instanceID].jointOffset = state.jointOffset;
   instanceData[pc.frameIndex][instanceID].isSkinned = state.isSkinned;
   instanceData[pc.frameIndex][instanceID].tint = state.tint; //dbg
-  instanceData[pc.frameIndex][instanceID].firstIndex = 0;
+  instanceData[pc.frameIndex][instanceID].posed = posed;
   instanceData[pc.frameIndex][instanceID].vertexOffset = 0;
   instanceData[pc.frameIndex][instanceID].morphWeightOffset = state.morphWeightOffset;
 

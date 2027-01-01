@@ -72,7 +72,7 @@ struct SALIGN GPUInstanceData {
 	uint32_t jointOffset;
 	uint32_t isSkinned;
 	uint32_t tint; // dbg :P can replace whenever
-	uint32_t firstIndex;
+	uint32_t posed;
 	int32_t vertexOffset;
 	uint32_t morphWeightOffset;
 };
@@ -221,6 +221,7 @@ SCONST uint32_t PICMASK = 0;
 SCONST uint32_t VIEWDEPTH = 1;
 SCONST uint32_t ENOSHADOW = 1;
 SCONST uint32_t EPOSE = 16;
+SCONST uint32_t NOPOSE = 0xFFFFFFFF;
 SCONST uint32_t RAYCAM = 1;
 SCONST uint32_t RAYSHADOW = 2;
 SCONST uint32_t VIEWRAYS = 2;

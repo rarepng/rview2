@@ -2177,17 +2177,20 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	gm.stage(mstage::instances);
-	const VkPipeline skinp = sw.avatars ? pline::pget(mvkobjs, playout::skpline, playout::mkskin) : VK_NULL_HANDLE;
-	poses::bufs* const pbufs = sw.avatars ? poses::get(mvkobjs) : nullptr;
+	const bool shadows = rays::on && sw.light && sw.shadows && sl.amount > 0.0f && g_env.n > 0;
+	const bool traced = shadows || (rays::on && sw.view == pview::rays);
+	const bool nview = sw.view == pview::normal || sw.view == pview::lift;
+	const bool wantdepth = shadows || nview;
+	const bool wantskin = sw.avatars || wantdepth;
+	const VkPipeline skinp = wantskin ? pline::pget(mvkobjs, playout::skpline, playout::mkskin) : VK_NULL_HANDLE;
+	poses::bufs* const pbufs = wantskin ? poses::get(mvkobjs) : nullptr;
 	poses::open(skinp != VK_NULL_HANDLE ? pbufs : nullptr);
-	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame, sw.avatars);
+	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame, wantskin);
 	poses::close(mvkobjs.alloc);
 	model_manager::psweep();
 	isweep();
 	poses::sweep();
 	model_manager::pflush(mvkobjs);
-	const bool shadows = rays::on && sw.light && sw.shadows && sl.amount > 0.0f && g_env.n > 0;
-	const bool traced = shadows || (rays::on && sw.view == pview::rays);
 	rays::sflush(mvkobjs, sw.structs || traced);
 	rays::ssweep(sw.structs || traced);
 	gm.stage(mstage::assetsync);
@@ -2236,8 +2239,6 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const VkPipeline rayp = traced && sw.view == pview::rays ? pline::pget(mvkobjs, playout::rayview, playout::mkrays) : VK_NULL_HANDLE;
 	const bool rready = top != nullptr && rowp != VK_NULL_HANDLE;
 
-	const bool nview = sw.view == pview::normal || sw.view == pview::lift;
-	const bool wantdepth = shadows || nview;
 	const rpict* const norm = wantdepth ? iget(mvkobjs, normpic, pic.ext) : nullptr;
 	const VkPipeline normp = wantdepth ? pline::pget(mvkobjs, playout::normpline, playout::mknorm) : VK_NULL_HANDLE;
 	const bool dready = norm != nullptr && normp != VK_NULL_HANDLE;
@@ -2247,7 +2248,12 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const rpict* const mask = shadows ? iget(mvkobjs, maskpic, pic.ext) : nullptr;
 	const bool mready = rready && dready && litp != VK_NULL_HANDLE && maskp != VK_NULL_HANDLE && mask != nullptr;
 
-	if (poses::g_nlist != 0) {
+	const bool bends = poses::g_nlist != 0;
+	const VkDeviceAddress paddr = bends ? pbufs->lists[rview::core::currentFrame].address : 0;
+	const VkDeviceAddress saddr = bends ? pbufs->skins.address : 0;
+	const rneed sneed = bends ? rneed{rres::skins, ruse::vread} : rneed{rres::insts, ruse::vread};
+
+	if (bends) {
 		rshare(rres::skins, pbufs->skins.buffer);
 
 		currentgraph.add_pass(mpass::skin, {{rres::skins, ruse::cwrite}}, [c, skinp] { poses::run(c, skinp); });
@@ -2307,7 +2313,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const auto bscope = [&vscope, &pic](VkAttachmentLoadOp load, bool z) { vscope(pic.view, load, z); };
 
 	currentgraph.add_pass(
-		mpass::cull, {{rres::ndraws, ruse::cwrite}, {rres::draws, ruse::cwrite}, {rres::insts, ruse::cwrite}}, [c, countOffset, ninst] {
+		mpass::cull, {{rres::ndraws, ruse::cwrite}, {rres::draws, ruse::cwrite}, {rres::insts, ruse::cwrite}}, [c, countOffset, ninst, paddr] {
 			vkCmdFillBuffer(c, rview::core::g_indirectCountBuffers.buffer, countOffset, sizeof(uint32_t), 0);
 
 			VkBufferMemoryBarrier2 fillBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
@@ -2333,6 +2339,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			vkpushconstants pc{};
 			pc.stride = ninst;
 			pc.frameIndex = rview::core::currentFrame;
+			pc.poses = paddr;
 			vkCmdPushConstants(c,
 							   rview::core::globalPipelineLayout,
 							   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
@@ -2343,7 +2350,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 			vkCmdDispatch(c, (ninst + 63) / 64, 1, 1);
 		});
 
-	const auto dlist = [&vscope, c, countOffset](VkImageView view, VkPipeline p, uint32_t mode = 0) {
+	const auto dlist = [&vscope, c, countOffset, saddr](VkImageView view, VkPipeline p, uint32_t mode = 0) {
 		vscope(view, VK_ATTACHMENT_LOAD_OP_CLEAR, true);
 
 		vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
@@ -2353,6 +2360,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 		vkpushconstants pc_mdi{};
 		pc_mdi.frameIndex = rview::core::currentFrame;
 		pc_mdi.mode = mode;
+		pc_mdi.skins = saddr;
 		vkCmdPushConstants(c,
 						   rview::core::globalPipelineLayout,
 						   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
@@ -2379,6 +2387,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 							   {rres::depth, ruse::ztest},
 							   {rres::draws, ruse::indirect},
 							   {rres::ndraws, ruse::indirect},
+							   sneed,
 							   {rres::insts, ruse::vread}},
 							  [&dlist, view = norm->view, normp] { dlist(view, normp); });
 	}
@@ -2415,6 +2424,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 						   {rres::depth, ruse::ztest},
 						   {rres::draws, ruse::indirect},
 						   {rres::ndraws, ruse::indirect},
+						   sneed,
 						   {rres::insts, ruse::vread},
 						   mready ? rneed{rres::mask, ruse::pread} : rneed{rres::insts, ruse::vread}},
 						  [&dlist, &pic, mainp, mode = mready ? LITMASK : 0u] { dlist(pic.view, mainp, mode); });
