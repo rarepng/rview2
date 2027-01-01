@@ -2126,7 +2126,7 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 				VkBufferMemoryBarrier2 abarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
 				abarrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
 				abarrier.srcAccessMask = VK_ACCESS_2_NONE;
-				abarrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+				abarrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 				abarrier.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT;
 				abarrier.srcQueueFamilyIndex = mvkobjs.transferQidx;
 				abarrier.dstQueueFamilyIndex = mvkobjs.graphicsQidx;
@@ -2177,7 +2177,9 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	}
 
 	gm.stage(mstage::instances);
-	poses::open(sw.avatars ? poses::get(mvkobjs) : nullptr);
+	const VkPipeline skinp = sw.avatars ? pline::pget(mvkobjs, playout::skpline, playout::mkskin) : VK_NULL_HANDLE;
+	poses::bufs* const pbufs = sw.avatars ? poses::get(mvkobjs) : nullptr;
+	poses::open(skinp != VK_NULL_HANDLE ? pbufs : nullptr);
 	const uint32_t ninst = uinstances(mvkobjs.alloc, mvkobjs.vkdevice.device, read_frame, sw.avatars);
 	poses::close(mvkobjs.alloc);
 	model_manager::psweep();
@@ -2244,6 +2246,12 @@ template <bool W> bool vkrenderer::draw(rvkbucket& mvkobjs) {
 	const VkPipeline maskp = shadows ? pline::pget(mvkobjs, playout::maskpline, playout::mkmask) : VK_NULL_HANDLE;
 	const rpict* const mask = shadows ? iget(mvkobjs, maskpic, pic.ext) : nullptr;
 	const bool mready = rready && dready && litp != VK_NULL_HANDLE && maskp != VK_NULL_HANDLE && mask != nullptr;
+
+	if (poses::g_nlist != 0) {
+		rshare(rres::skins, pbufs->skins.buffer);
+
+		currentgraph.add_pass(mpass::skin, {{rres::skins, ruse::cwrite}}, [c, skinp] { poses::run(c, skinp); });
+	}
 
 	if (mready || (rready && rayp != VK_NULL_HANDLE)) {
 		rshare(rres::rows, top->rows.buffer);

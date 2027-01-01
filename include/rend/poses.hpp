@@ -18,6 +18,7 @@
 
 namespace poses {
 	inline constexpr uint32_t NONE = 0xFFFFFFFF, MAXPOSES = 65535, SWEEP = 1024;
+	inline constexpr uint32_t MAXGROUPS = 65535;
 
 	struct pkey {
 		uint32_t model = NONE;
@@ -226,6 +227,29 @@ namespace poses {
 			vmaFlushAllocation(alloc, g_bufs->lists[rview::core::currentFrame].alloc, 0, g_nlist * sizeof(spose));
 
 		g_acount.nslots = g_nlist;
+	}
+
+	inline void run(VkCommandBuffer c, VkPipeline p) noexcept {
+		vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, p);
+		vkCmdBindDescriptorSets(
+			c, VK_PIPELINE_BIND_POINT_COMPUTE, rview::core::globalPipelineLayout, 0, 1, &rview::core::globalBindlessSet, 0, nullptr);
+
+		vkpushconstants pc{};
+		pc.frameIndex = rview::core::currentFrame;
+		pc.nposes = g_nlist;
+		pc.poses = g_bufs->lists[rview::core::currentFrame].address;
+		pc.skins = g_bufs->skins.address;
+
+		for (uint32_t at = 0; at < g_ntaken; at += MAXGROUPS) {
+			pc.stride = at;
+			vkCmdPushConstants(c,
+							   rview::core::globalPipelineLayout,
+							   VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT,
+							   0,
+							   sizeof(vkpushconstants),
+							   &pc);
+			vkCmdDispatch(c, std::min(g_ntaken - at, MAXGROUPS), 1, 1);
+		}
 	}
 
 	inline void sweep() noexcept {

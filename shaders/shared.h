@@ -17,6 +17,7 @@ using squat = glm::quat;
 #define SCONST inline constexpr
 #define SALIGN alignas(16)
 #define SDEF(x) = x
+#define SPTR(T) uint64_t
 #else
 typedef float2 svec2;
 typedef float3 svec3;
@@ -28,6 +29,7 @@ typedef float4 squat;
 #define SCONST static const
 #define SALIGN
 #define SDEF(x)
+#define SPTR(T) T*
 #endif
 struct SALIGN MaterialData {
 	uint32_t albedoIdx;
@@ -182,10 +184,12 @@ struct vkpushconstants {
 	uint32_t stride;
 	uint32_t frameIndex;
 	uint32_t mode;
-	uint32_t _pad;
+	uint32_t nposes;
 	suvec2 rows;
 	suvec2 table;
 	suvec2 top;
+	SPTR(spose) poses;
+	SPTR(svert) skins;
 };
 
 SCONST uint32_t ENVLIGHTS = 16;
@@ -239,7 +243,8 @@ static_assert(sizeof(cams) == 752 && offsetof(cams, camPos) == 128 && offsetof(c
 static_assert(sizeof(srow) == 64 && offsetof(srow, idmask) == 48 && offsetof(srow, addr) == 56);
 static_assert(sizeof(spose) == 8);
 static_assert(sizeof(svert) == 16);
-static_assert(sizeof(vkpushconstants) == 40 && offsetof(vkpushconstants, rows) == 16 && offsetof(vkpushconstants, top) == 32);
+static_assert(sizeof(vkpushconstants) == 56 && offsetof(vkpushconstants, rows) == 16 && offsetof(vkpushconstants, top) == 32 &&
+			  offsetof(vkpushconstants, poses) == 40 && offsetof(vkpushconstants, skins) == 48);
 #endif
 
 #endif

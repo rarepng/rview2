@@ -788,6 +788,7 @@ add_shader(SOURCE rays.slang ENTRY rvmain STAGE pixel OUTPUT_NAME rv.spv)
 add_shader(SOURCE depth.slang ENTRY npmain STAGE pixel OUTPUT_NAME np.spv)
 add_shader(SOURCE lit.slang ENTRY lxmain STAGE pixel OUTPUT_NAME lx.spv)
 add_shader(SOURCE mask.slang ENTRY mkmain STAGE compute OUTPUT_NAME mk.spv)
+add_shader(SOURCE skin.slang ENTRY skmain STAGE compute OUTPUT_NAME sk.spv)
 
 add_custom_target(shaders_tar ALL DEPENDS ${ALL_SHADER_SPV_FILES})
 

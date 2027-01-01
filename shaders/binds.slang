@@ -114,4 +114,13 @@ float3 octi(float2 e) {
 	return normalize(float3(e - select(e >= 0.0, float2(t), float2(-t)), z));
 }
 
+uint npack(float3 n) {
+	const float3 m = dot(n, n) > 0.0 ? n : float3(0, 1, 0);
+	return bit_cast<uint>(int16_t2(round(octo(m) * 32767.0)));
+}
+
+float3 nopen(uint p) {
+	return octi(float2(bit_cast<int16_t2>(p)) / 32767.0);
+}
+
 #endif
