@@ -27,10 +27,7 @@ float3 tmix3(uint buf, uint3 v, float3 w) {
 		   asfloat(vertexBuffers[NonUniformResourceIndex(buf)].Load3(v.z * 12)) * w.z;
 }
 
-surf sfind(uint inst, uint geo, uint tri, float2 bary) {
-	const GPUEntityState e = entityStates[pc.frameIndex][inst];
-	const PrimitiveMetadata p = primitiveRegistry[modelRegistry[e.modelID].firstPrimitiveIndex + geo];
-	const float3 w = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
+uint3 scorner(PrimitiveMetadata p, uint tri) {
 	uint3 v = 3 * tri + uint3(0, 1, 2);
 
 	if (p.indexType == 1) {
@@ -41,6 +38,14 @@ surf sfind(uint inst, uint geo, uint tri, float2 bary) {
 		v = vertexBuffers[NonUniformResourceIndex(p.idxIdx)].Load3(p.indexByteOffset + v.x * 4);
 	}
 
+	return v;
+}
+
+surf sfind(uint inst, uint geo, uint tri, float2 bary) {
+	const GPUEntityState e = entityStates[pc.frameIndex][inst];
+	const PrimitiveMetadata p = primitiveRegistry[modelRegistry[e.modelID].firstPrimitiveIndex + geo];
+	const float3 w = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
+	const uint3 v = scorner(p, tri);
 	const uint place = e.flags >> EPOSE;
 	uint posed = NOPOSE;
 
@@ -77,6 +82,23 @@ surf sfind(uint inst, uint geo, uint tri, float2 bary) {
 	s.mat = p.materialID;
 	s.tint = e.tint;
 	return s;
+}
+
+bool scounts(uint inst, uint geo, uint tri, float2 bary) {
+	const PrimitiveMetadata p = primitiveRegistry[modelRegistry[entityStates[pc.frameIndex][inst].modelID].firstPrimitiveIndex + geo];
+	const MaterialData m = materials[p.materialID];
+	float alpha = m.baseColorFactor.a;
+
+	if (m.albedoIdx < 0xAAAAAAAA) {
+		float2 uv = float2(0.0, 0.0);
+
+		if (p.texIdx != 0xFFFFFFFF)
+			uv = tmix2(p.texIdx, scorner(p, tri), float3(1.0 - bary.x - bary.y, bary.x, bary.y));
+
+		alpha *= tex[NonUniformResourceIndex(m.albedoIdx)].SampleLevel(uv, 0.0).a;
+	}
+
+	return alpha >= (m.alphaMode == ALPHACUT ? m.alphaCutoff : 0.5);
 }
 
 float4 scolour(surf s) {

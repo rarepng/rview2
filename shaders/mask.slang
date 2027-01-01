@@ -28,9 +28,15 @@ void mkmain(uint3 id : SV_DispatchThreadID) {
 			bool clear = dot(nor, ray.Direction) > 0.0;
 
 			if (clear) {
-				RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE> q;
+				RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
 				q.TraceRayInline(RaytracingAccelerationStructure(full(pc.top)), RAY_FLAG_NONE, RAYSHADOW, ray);
-				q.Proceed();
+
+				while (q.Proceed()) {
+					if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+						scounts(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+						q.CommitNonOpaqueTriangleHit();
+				}
+
 				clear = q.CommittedStatus() == COMMITTED_NOTHING;
 			}
 

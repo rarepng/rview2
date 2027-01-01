@@ -181,7 +181,7 @@ namespace rays {
 			.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
 			.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
 			.geometry = {.triangles = triangles},
-			.flags = p.alpha == ALPHABLEND ? 0u : VK_GEOMETRY_OPAQUE_BIT_KHR,
+			.flags = p.alpha == ALPHASOLID ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0u,
 		};
 	}
 

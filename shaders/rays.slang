@@ -39,9 +39,14 @@ float4 rvmain(float4 pix : SV_Position) : SV_Target {
 	ray.Direction = normalize(relpos(pix.xy, 0.5));
 	ray.TMax = 100000.0;
 
-	RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+	RayQuery<RAY_FLAG_NONE> q;
 	q.TraceRayInline(RaytracingAccelerationStructure(full(pc.top)), RAY_FLAG_NONE, RAYCAM, ray);
-	q.Proceed();
+
+	while (q.Proceed()) {
+		if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+			scounts(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+			q.CommitNonOpaqueTriangleHit();
+	}
 
 	if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
 		return float4(0.0, 0.0, 0.0, 1.0);
