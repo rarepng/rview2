@@ -37,7 +37,8 @@ void skmain(uint3 gid: SV_GroupID, uint tindex: SV_GroupIndex) {
 
 	const GPUEntityState e = entityStates[pc.frameIndex][hit.x];
 	const bent b = vbend(prim, v, e.isSkinned, e.jointOffset, e.morphWeightOffset);
-	const svert s = { b.pos, npack(b.nor) };
+	const bool bad = any((asuint(b.pos) & 0x7F800000) == 0x7F800000);
+	const svert s = { bad ? float3(0) : b.pos, bad ? NOVERT : npack(b.nor) };
 
 	pc.skins[g * SKINBLOCK + tindex] = s;
 }

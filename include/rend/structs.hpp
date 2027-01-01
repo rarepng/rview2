@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <core/scene.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <inplace_vector>
@@ -32,12 +33,17 @@ namespace rays {
 		GpuBuffer buf{};
 		VkDeviceAddress addr = 0;
 		std::optional<vkrenderer::CondemnedAsset> corpse;
+		bool joints = false;
+		bool bends = false;
+		uint32_t ntris = 0;
+		VkDeviceSize nscratch = 0;
 	};
 
 	struct sreq {
 		uint32_t id = 0;
 		VkDeviceAddress address = 0;
 		std::vector<model_manager::rpart> parts;
+		bool bends = false;
 	};
 
 	struct sres {
@@ -49,6 +55,7 @@ namespace rays {
 		VkDeviceSize before = 0;
 		float ms = 0.0f;
 		uint32_t nbatch = 0;
+		VkDeviceSize nscratch = 0;
 	};
 
 	struct ssum {
@@ -67,6 +74,7 @@ namespace rays {
 	inline std::unordered_map<uint32_t, smodel> g_smodels;
 	inline std::vector<uint32_t> g_swaiting;
 	inline std::vector<sset> g_ssets;
+	inline std::vector<const smodel*> g_sready;
 	inline lfmpmc<sres, 1024> g_sin;
 	inline std::atomic<bool> g_sbusy{false};
 	inline ssum g_ssum;
@@ -82,6 +90,17 @@ namespace rays {
 
 	constexpr double smb(VkDeviceSize bytes) noexcept {
 		return static_cast<double>(bytes) / 1048576.0;
+	}
+
+	constexpr VkDeviceSize sup(VkDeviceSize v, VkDeviceSize to) noexcept {
+		return (v + to - 1) & ~(to - 1);
+	}
+
+	constexpr VkBuildAccelerationStructureFlagsKHR sflags(bool bends) noexcept {
+		constexpr VkBuildAccelerationStructureFlagsKHR still =
+			VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+
+		return bends ? still | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : still;
 	}
 
 	template <VkPipelineStageFlags2 from, VkAccessFlags2 wrote, VkPipelineStageFlags2 to, VkAccessFlags2 reads>
@@ -109,6 +128,63 @@ namespace rays {
 			vmaDestroyBuffer(objs.alloc, buf.buffer, buf.alloc);
 	}
 
+	inline bool smake(rdev& objs, VkDeviceSize size, VkAccelerationStructureKHR& as, GpuBuffer& buf) noexcept {
+		constexpr VkBufferUsageFlags usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+
+		if (!vkvbo::init(objs.alloc, buf, size, usage, fams))
+			return false;
+
+		const VkAccelerationStructureCreateInfoKHR info{
+			.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
+			.buffer = buf.buffer,
+			.size = size,
+			.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+		};
+
+		if (fcreate(objs.vkdevice.device, &info, nullptr, &as) == VK_SUCCESS)
+			return true;
+
+		vmaDestroyBuffer(objs.alloc, buf.buffer, buf.alloc);
+		as = VK_NULL_HANDLE;
+		buf = {};
+		return false;
+	}
+
+	inline VkDeviceAddress saddr(rdev& objs, VkAccelerationStructureKHR as) noexcept {
+		const VkAccelerationStructureDeviceAddressInfoKHR info{
+			.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
+			.accelerationStructure = as,
+		};
+
+		return faddr(objs.vkdevice.device, &info);
+	}
+
+	inline VkAccelerationStructureGeometryKHR sgeo(
+		const model_manager::rpart& p, VkDeviceAddress verts, VkDeviceSize stride, VkDeviceAddress indices) noexcept {
+		static constexpr VkIndexType itypes[] = {
+			VK_INDEX_TYPE_NONE_KHR,
+			VK_INDEX_TYPE_UINT16,
+			VK_INDEX_TYPE_UINT32,
+			VK_INDEX_TYPE_NONE_KHR,
+		};
+		const VkAccelerationStructureGeometryTrianglesDataKHR triangles{
+			.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
+			.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
+			.vertexData = {.deviceAddress = verts},
+			.vertexStride = stride,
+			.maxVertex = std::saturating_sub(p.nvert, 1u),
+			.indexType = itypes[p.itype],
+			.indexData = {.deviceAddress = indices},
+		};
+
+		return {
+			.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+			.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
+			.geometry = {.triangles = triangles},
+			.flags = p.alpha == ALPHABLEND ? 0u : VK_GEOMETRY_OPAQUE_BIT_KHR,
+		};
+	}
+
 	inline void sadd(const sres& in) noexcept {
 		if (in.as == VK_NULL_HANDLE)
 			return;
@@ -129,8 +205,28 @@ namespace rays {
 			it->addr = addr;
 	}
 
+	inline void smark(uint32_t id, const smodel* m) {
+		if (id >= g_sready.size())
+			g_sready.resize(id + 1);
+
+		g_sready[id] = m;
+	}
+
+	inline const smodel* sready(uint32_t id) noexcept {
+		return id < g_sready.size() ? g_sready[id] : nullptr;
+	}
+
 	inline void sborn(uint32_t id, model_manager::CPUModelAsset& asset) {
-		g_smodels.try_emplace(id, asset.geometryVBO.address, std::move(asset.parts));
+		if (const auto [it, born] = g_smodels.try_emplace(id, asset.geometryVBO.address, std::move(asset.parts)); born) {
+			const ModelMetadata& meta = g_assets.models[id];
+			const auto prims = std::span(g_assets.primitives).subspan(meta.firstPrimitiveIndex, meta.primitiveCount);
+			smodel& m = it->second;
+
+			m.joints = asset.isSkinned;
+			m.bends = m.joints || std::ranges::any_of(prims, [](const PrimitiveMetadata& p) { return p.targetCount > 0; });
+			m.ntris = stris(m.parts);
+		}
+
 		g_swaiting.push_back(id);
 	}
 
@@ -144,13 +240,6 @@ namespace rays {
 		constexpr uint64_t mosttris = 500000;
 		constexpr VkPipelineStageFlags2 build = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
 		constexpr VkAccessFlags2 wrote = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
-		constexpr auto up = [](VkDeviceSize v, VkDeviceSize to) { return (v + to - 1) & ~(to - 1); };
-		static constexpr VkIndexType itypes[] = {
-			VK_INDEX_TYPE_NONE_KHR,
-			VK_INDEX_TYPE_UINT16,
-			VK_INDEX_TYPE_UINT32,
-			VK_INDEX_TYPE_NONE_KHR,
-		};
 
 		const VkDevice dev = objs.vkdevice.device;
 
@@ -186,28 +275,6 @@ namespace rays {
 
 				rview::core::cpu_relax();
 			}
-		};
-
-		const auto make = [&objs, dev](VkDeviceSize size, VkAccelerationStructureKHR& as, GpuBuffer& buf) {
-			constexpr VkBufferUsageFlags usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-
-			if (!vkvbo::init(objs.alloc, buf, size, usage, fams))
-				return false;
-
-			const VkAccelerationStructureCreateInfoKHR info{
-				.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
-				.buffer = buf.buffer,
-				.size = size,
-				.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
-			};
-
-			if (fcreate(dev, &info, nullptr, &as) == VK_SUCCESS)
-				return true;
-
-			vmaDestroyBuffer(objs.alloc, buf.buffer, buf.alloc);
-			as = VK_NULL_HANDLE;
-			buf = {};
-			return false;
 		};
 
 		const auto run = [&](auto&& record) -> std::optional<float> {
@@ -262,22 +329,8 @@ namespace rays {
 			for (const sreq& r : batch) {
 				for (const model_manager::rpart& p : r.parts | std::views::take(MAXMODELPRIMS)) {
 					const uint32_t nprims = sprims(p);
-					const VkAccelerationStructureGeometryTrianglesDataKHR triangles{
-						.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
-						.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
-						.vertexData = {.deviceAddress = r.address + p.pos},
-						.vertexStride = 12,
-						.maxVertex = std::saturating_sub(p.nvert, 1u),
-						.indexType = itypes[p.itype],
-						.indexData = {.deviceAddress = r.address + p.idx},
-					};
 
-					geoms.push_back({
-						.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
-						.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
-						.geometry = {.triangles = triangles},
-						.flags = p.alpha == ALPHABLEND ? 0u : VK_GEOMETRY_OPAQUE_BIT_KHR,
-					});
+					geoms.push_back(sgeo(p, r.address + p.pos, 12, r.address + p.idx));
 					ranges.push_back({.primitiveCount = nprims});
 					counts.push_back(nprims);
 				}
@@ -296,7 +349,7 @@ namespace rays {
 				VkAccelerationStructureBuildGeometryInfoKHR info{
 					.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
 					.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
-					.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR,
+					.flags = sflags(r.bends),
 					.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
 					.geometryCount = static_cast<uint32_t>(ngeoms),
 					.pGeometries = geoms.data() + at,
@@ -310,12 +363,13 @@ namespace rays {
 					.ntris = stris(r.parts),
 					.before = sizes.accelerationStructureSize,
 					.nbatch = static_cast<uint32_t>(n),
+					.nscratch = r.bends ? sup(sizes.updateScratchSize, salign) : 0,
 				};
 				GpuBuffer buf{};
 
-				if (make(sizes.accelerationStructureSize, info.dstAccelerationStructure, buf)) {
+				if (smake(objs, sizes.accelerationStructureSize, info.dstAccelerationStructure, buf)) {
 					info.scratchData.deviceAddress = nscratch;
-					nscratch += up(sizes.buildScratchSize, salign);
+					nscratch += sup(sizes.buildScratchSize, salign);
 
 					infos.unchecked_push_back(info);
 					pranges.unchecked_push_back(ranges.data() + at);
@@ -334,7 +388,7 @@ namespace rays {
 
 			if (!infos.empty() && vkvbo::init(objs.alloc, scratch, nscratch + salign, susage)) {
 				const auto nbuilds = static_cast<uint32_t>(infos.size());
-				const VkDeviceAddress base = up(scratch.address, salign);
+				const VkDeviceAddress base = sup(scratch.address, salign);
 
 				for (auto& info : infos)
 					info.scratchData.deviceAddress += base;
@@ -354,14 +408,8 @@ namespace rays {
 					for (auto [out, size] : std::views::zip(outs, tight)) {
 						out.ms = *ms;
 
-						if (!make(size, out.as, out.buf))
-							continue;
-
-						const VkAccelerationStructureDeviceAddressInfoKHR ainfo{
-							.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
-							.accelerationStructure = out.as,
-						};
-						out.addr = faddr(dev, &ainfo);
+						if (smake(objs, size, out.as, out.buf))
+							out.addr = saddr(objs, out.as);
 					}
 
 					const auto copied = run([&] {
@@ -418,7 +466,7 @@ namespace rays {
 				continue;
 
 			it->second.state = sstate::coming;
-			work.push_back({id, it->second.address, it->second.parts});
+			work.push_back({id, it->second.address, it->second.parts, it->second.bends});
 		}
 
 		g_swaiting.clear();
@@ -447,13 +495,14 @@ namespace rays {
 			smodel& m = it->second;
 
 			sadd(in);
-			SDL_Log("[rview2] structure of model %u: %u triangles, %.2f ms in a batch of %u, %.3f MB, %.3f MB compacted",
+			SDL_Log("[rview2] structure of model %u: %u triangles, %.2f ms in a batch of %u, %.3f MB, %.3f MB compacted%s",
 					in.id,
 					in.ntris,
 					in.ms,
 					in.nbatch,
 					smb(in.before),
-					smb(in.buf.size));
+					smb(in.buf.size),
+					m.bends ? ", can be updated" : "");
 
 			if (m.corpse) {
 				m.corpse->as = in.as;
@@ -466,10 +515,17 @@ namespace rays {
 			m.as = in.as;
 			m.buf = in.buf;
 			m.addr = in.addr;
+			m.nscratch = in.nscratch;
 			m.state = in.as == VK_NULL_HANDLE ? sstate::lost : sstate::card;
 
-			if (in.as != VK_NULL_HANDLE)
+			if (in.as == VK_NULL_HANDLE)
+				continue;
+
+			if (!m.joints)
 				snote(in.id, in.addr);
+
+			if (m.bends)
+				smark(in.id, &m);
 		}
 
 		if (n == 0)
@@ -477,7 +533,8 @@ namespace rays {
 
 		constexpr VkPipelineStageFlags2 readers = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
 												  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-		sbarrier<VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, readers, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR>(c);
+		constexpr VkAccessFlags2 reads = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_SHADER_READ_BIT;
+		sbarrier<VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, readers, reads>(c);
 	}
 
 	inline bool sdies(uint32_t id, vkrenderer::CondemnedAsset& dead) {
@@ -498,6 +555,7 @@ namespace rays {
 
 		dead.as = m.as;
 		dead.asbuf = m.buf;
+		smark(id, nullptr);
 		g_smodels.erase(it);
 		return false;
 	}
@@ -516,6 +574,7 @@ namespace rays {
 		}
 
 		g_smodels.clear();
+		g_sready.clear();
 		g_ssets.clear();
 		g_swaiting.clear();
 

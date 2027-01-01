@@ -1552,7 +1552,7 @@ void vkrenderer::commitspawn(rdev& mvkobjs, VkCommandBuffer c, model_manager::St
 
 		skinned[modelID] = it->second.isSkinned;
 
-		if (rays::on && !it->second.isSkinned)
+		if (rays::on)
 			rays::sborn(modelID, it->second);
 
 		if (defaultPool != model_manager::FALLBACK_POOL_HANDLE)

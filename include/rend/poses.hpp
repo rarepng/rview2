@@ -106,8 +106,9 @@ namespace poses {
 
 	inline bufs* make(VmaAllocator alloc, uint32_t nblocks) noexcept {
 		constexpr VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+		const VkBufferUsageFlags skinuse = rays::on ? usage | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : usage;
 		bufs b{.nblocks = nblocks};
-		bool ok = vkvbo::init(alloc, b.skins, VkDeviceSize{nblocks} * SKINBLOCK * sizeof(svert), usage);
+		bool ok = vkvbo::init(alloc, b.skins, VkDeviceSize{nblocks} * SKINBLOCK * sizeof(svert), skinuse);
 
 		for (GpuBuffer& l : b.lists)
 			ok = ok && vkvbo::minit(alloc, l, STARTS + (MAXPOSES + 1) * sizeof(uint32_t), usage);

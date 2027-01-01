@@ -273,6 +273,10 @@ PXin vxmain(uint vertexID: SV_VertexID, uint id: SV_VulkanInstanceID) {
   bent b;
   if (inst.posed != NOPOSE) {
     svert s = pc.skins[inst.posed + prim.vfirst + vertexIndex];
+
+    if (s.nor == NOVERT)
+      return out;
+
     b.pos = s.pos;
     b.nor = nopen(s.nor);
   } else {

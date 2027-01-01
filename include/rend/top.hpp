@@ -153,6 +153,7 @@ namespace rays {
 			m.as = VK_NULL_HANDLE;
 			m.buf = {};
 			m.addr = 0;
+			smark(id, nullptr);
 			g_swaiting.push_back(id);
 		}
 
